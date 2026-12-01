@@ -395,4 +395,64 @@ export const SEED_KINEMATICS_74: Readonly<Record<string, KinematicDescriptor>> =
     { torsoAngleDeg: 85 },
     { supportType: "seated_unsupported", loadVector: "cable_aligned", peakTorqueZone: "flat", laterality: "unilateral", implement: "cable" },
   ),
+  "t-bar-row": makeDescriptor(
+    { scapular_retraction: 1.0, shoulder_horizontal_abduction: 0.65, shoulder_extension_sagittal: 0.6, elbow_flexion: 0.5, spinal_isometric_extension: 0.45 },
+    { shoulderPlaneDeg: 55, forearmRotation: "neutral", torsoAngleDeg: 40 },
+    { supportType: "free_standing", loadVector: "lever_arc", peakTorqueZone: "mid", implement: "machine" },
+  ),
+  "hammer-row-machine": makeDescriptor(
+    { shoulder_extension_sagittal: 1.0, scapular_retraction: 0.7, elbow_flexion: 0.5 },
+    { shoulderPlaneDeg: 20, forearmRotation: "neutral", torsoAngleDeg: 80 },
+    { supportType: "chest_or_back_supported", loadVector: "lever_arc", peakTorqueZone: "lengthened", implement: "machine" },
+  ),
+  "pulldown-neutral": makeDescriptor(
+    { shoulder_adduction_frontal: 1.0, scapular_retraction: 0.55, elbow_flexion: 0.55 },
+    { shoulderPlaneDeg: 25, forearmRotation: "neutral", torsoAngleDeg: 80 },
+    { supportType: "chest_or_back_supported", loadVector: "cable_aligned", peakTorqueZone: "lengthened", implement: "cable" },
+  ),
+  "chest-press-machine": makeDescriptor(
+    { shoulder_horizontal_adduction: 1.0, elbow_extension: 0.6 },
+    { benchAngleDeg: 0, shoulderPlaneDeg: 45, forearmRotation: "pronated" },
+    { supportType: "machine_guided", loadVector: "lever_arc", peakTorqueZone: "mid", implement: "machine" },
+  ),
+  "incline-chest-press-machine": makeDescriptor(
+    { shoulder_horizontal_adduction: 1.0, elbow_extension: 0.6 },
+    { benchAngleDeg: 30, shoulderPlaneDeg: 45, forearmRotation: "pronated" },
+    { supportType: "machine_guided", loadVector: "lever_arc", peakTorqueZone: "lengthened", implement: "machine" },
+  ),
+  "close-grip-bench": makeDescriptor(
+    { shoulder_horizontal_adduction: 0.65, elbow_extension: 0.9 },
+    { benchAngleDeg: 0, shoulderPlaneDeg: 25, forearmRotation: "pronated" },
+    { supportType: "lying", loadVector: "gravity_vertical", peakTorqueZone: "lengthened", implement: "barbell" },
+  ),
+  "seated-dip-machine": makeDescriptor(
+    { shoulder_horizontal_adduction: 0.65, elbow_extension: 0.9 },
+    { benchAngleDeg: -10, shoulderPlaneDeg: 25, forearmRotation: "neutral" },
+    { supportType: "machine_guided", loadVector: "lever_arc", peakTorqueZone: "mid", implement: "machine" },
+  ),
+  "curl-cable": makeDescriptor(
+    { elbow_flexion: 1.0 },
+    { shoulderFlexionDeg: 0, forearmRotation: "supinated", torsoAngleDeg: 88 },
+    { supportType: "free_standing", loadVector: "cable_aligned", peakTorqueZone: "mid", implement: "cable" },
+  ),
+  "lateral-machine": makeDescriptor(
+    { shoulder_abduction: 1.0 },
+    { shoulderPlaneDeg: 75, forearmRotation: "neutral", torsoAngleDeg: 85 },
+    { supportType: "machine_guided", loadVector: "cam_variable", peakTorqueZone: "mid", implement: "machine" },
+  ),
+  "front-squat": makeDescriptor(
+    { knee_extension: 1.0, hip_extension: 0.65, spinal_isometric_extension: 0.6 },
+    { stanceFootHeight: "low", stanceWidth: "shoulder", torsoAngleDeg: 75 },
+    { supportType: "free_standing", loadVector: "gravity_vertical", peakTorqueZone: "lengthened", implement: "barbell" },
+  ),
+  "smith-squat": makeDescriptor(
+    { knee_extension: 1.0, hip_extension: 0.8 },
+    { stanceFootHeight: "mid", stanceWidth: "shoulder", torsoAngleDeg: 70 },
+    { supportType: "machine_guided", loadVector: "gravity_vertical", peakTorqueZone: "lengthened", implement: "machine" },
+  ),
+  "pendulum-squat": makeDescriptor(
+    { knee_extension: 1.0, hip_extension: 0.6 },
+    { stanceFootHeight: "low", stanceWidth: "shoulder", torsoAngleDeg: 75 },
+    { supportType: "machine_guided", loadVector: "lever_arc", peakTorqueZone: "lengthened", implement: "machine" },
+  ),
 };

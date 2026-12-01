@@ -353,6 +353,18 @@ const RAW_PROFILES: readonly RawTuple[] = [
   ["hanging-leg-raise", "core_flex", "total_external", 0.15, [1, 1, 0, 0, 1], [0, 0, 0, 0, 0], "lengthened", 2, 8.3, 8.3, [["core_abs", 1.0], ["quads_rectus_femoris", 0.5]]],
   ["ab-roller", "core_antiext", "total_external", 0.15, [2, 1, 0, 1, 1], [1, 0, 0, 0, 0], "lengthened", 3, 8.1, 7.3, [["core_abs", 1.0], ["lats", 0.5]]],
   ["woodchopper-cable", "core_rot", "machine_stack", 0.15, [1, 0, 0, 0, 0], [0, 0, 0, 0, 0], "flat", 2, 8.8, 8.8, [["core_abs", 1.0]]],
+  ["t-bar-row", "horiz_pull", "machine_stack", 0.85, [2, 0, 1, 0, 1], [1, 0, 0, 0, 0], "mid", 2, 7.6, 6.8, [["upper_back", 1.0], ["lats", 0.5], ["delt_rear", 0.5]]],
+  ["hammer-row-machine", "horiz_pull", "machine_stack", 0.25, [1, 0, 1, 0, 0], [0, 0, 0, 0, 0], "lengthened", 2, 8.5, 8.5, [["lats", 1.0], ["upper_back", 0.5]]],
+  ["pulldown-neutral", "vert_pull", "machine_stack", 0.15, [0, 1, 1, 0, 0], [0, 0, 0, 0, 0], "lengthened", 2, 8.6, 8.6, [["lats", 1.0], ["upper_back", 0.5], ["brachialis", 0.5]]],
+  ["chest-press-machine", "horiz_press", "machine_stack", 0.15, [0, 2, 1, 0, 1], [0, 0, 0, 0, 0], "mid", 2, 8.6, 8.6, [["chest_mid_lower", 1.0], ["chest_upper", 0.5], ["triceps_lateral_medial", 0.5], ["delt_front", 0.5]]],
+  ["incline-chest-press-machine", "incline_press", "machine_stack", 0.15, [0, 2, 1, 0, 1], [0, 0, 0, 0, 0], "lengthened", 3, 8.8, 8.8, [["chest_upper", 1.0], ["chest_mid_lower", 0.5], ["triceps_lateral_medial", 0.5], ["delt_front", 0.5]]],
+  ["close-grip-bench", "triceps_pushdown", "total_external", 0.5, [1, 1, 2, 0, 2], [0, 0, 1, 0, 0], "lengthened", 2, 7.2, 6.6, [["triceps_lateral_medial", 1.0], ["chest_mid_lower", 0.5]]],
+  ["seated-dip-machine", "dip_press", "machine_stack", 0.15, [0, 1, 1, 0, 1], [0, 0, 0, 0, 0], "mid", 2, 8.9, 8.9, [["triceps_lateral_medial", 1.0], ["chest_mid_lower", 0.5]]],
+  ["curl-cable", "biceps_curl", "machine_stack", 0.15, [0, 1, 1, 0, 1], [0, 0, 0, 0, 0], "mid", 2, 8.9, 8.9, [["biceps_stretch", 1.0], ["brachialis", 0.5]]],
+  ["lateral-machine", "lat_raise", "machine_stack", 0.15, [0, 1, 0, 0, 0], [0, 0, 0, 0, 0], "mid", 2, 9.1, 9.1, [["delt_mid", 1.0]]],
+  ["front-squat", "knee_dom_bilat", "total_external", 1.5, [2, 1, 0, 3, 2], [1, 0, 0, 1, 0], "lengthened", 3, 5.7, 4.7, [["quads_vasti", 1.0], ["glutes_stretched", 0.5], ["spinal_erectors", 0.5]]],
+  ["smith-squat", "knee_dom_bilat", "machine_stack", 0.9, [2, 0, 0, 2, 0], [0, 0, 0, 1, 0], "lengthened", 2, 7.8, 7.2, [["quads_vasti", 1.0], ["glutes_stretched", 1.0]]],
+  ["pendulum-squat", "knee_dom_bilat", "machine_stack", 0.35, [1, 0, 0, 2, 0], [0, 0, 0, 1, 0], "lengthened", 3, 8.2, 7.6, [["quads_vasti", 1.0], ["glutes_stretched", 0.5]]],
 ];
 
 const catalogEntries: Record<string, ExerciseBiomechanicalProfile> = {};

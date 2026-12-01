@@ -141,7 +141,7 @@ export function makeExerciseEntry(
         assistance: e.recording.loadMode === "assisted_bodyweight",
       }),
     }));
-  else if (e.recording.loadMode === "assisted_bodyweight")
+  else if (!blank && e.recording.loadMode === "assisted_bodyweight")
     entry.sets.forEach((s) => {
       s.assistanceKg = 0;
     });

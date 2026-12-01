@@ -23,8 +23,8 @@ const HOUR_MS = 3_600_000;
 const guard = new JointGuardEngine();
 const audit = new HypertrophyAuditEngine(guard);
 
-test("Catalog V3 covers all 74 exercises in EXERCISES with zero missing IDs", () => {
-  assert.equal(ALL_BIOMECH_PROFILES_V3.length, 74);
+test("Catalog V3 covers all exercises in EXERCISES with zero missing IDs", () => {
+  assert.equal(ALL_BIOMECH_PROFILES_V3.length, EXERCISES.length);
   for (const ex of EXERCISES) {
     assert.ok(EXERCISE_PROFILES_V3[ex.id], `Missing V3 biomechanical profile for exercise ID: ${ex.id}`);
   }

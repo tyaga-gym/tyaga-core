@@ -107,7 +107,13 @@ const LOW_AXIAL_IDS = new Set([
   "lat-pulldown",
   "row-cable",
   "row-chest-supported",
+  "hammer-row-machine",
+  "pulldown-neutral",
   "chest-press-machine",
+  "incline-chest-press-machine",
+  "seated-dip-machine",
+  "pendulum-squat",
+  "smith-squat",
 ]);
 
 const HIGH_AXIAL_FAMILIES = new Set(["squat", "hip-hinge", "spinal-extension"]);
