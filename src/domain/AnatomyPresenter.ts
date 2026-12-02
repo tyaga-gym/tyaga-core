@@ -181,6 +181,26 @@ export const loadColor = (ratio: number) =>
           ? "#cafa64"
           : "#e3b279";
 
+const DECLARED_ZONE_PARTS: Record<Muscle, readonly string[]> = {
+  chest: ["chest"],
+  back: ["upper-back", "trapezius", "lower-back"],
+  shoulders: ["deltoids"],
+  biceps: ["biceps"],
+  triceps: ["triceps"],
+  quads: ["quadriceps"],
+  hamstrings: ["hamstring"],
+  glutes: ["gluteal"],
+  calves: ["calves"],
+  core: ["abs", "obliques"],
+};
+
+function matchesDeclaredZone(exercise: Exercise, partSlug: string): boolean {
+  if (exercise.primary.length || exercise.muscles.length || !exercise.custom?.declaredZones?.length) {
+    return false;
+  }
+  return exercise.custom.declaredZones.some((zone) => DECLARED_ZONE_PARTS[zone]?.includes(partSlug));
+}
+
 export class AnatomyPresenter {
   constructor(
     private loads: MuscleLoad[],
@@ -207,10 +227,11 @@ export class AnatomyPresenter {
   activity(part: AnatomyPart) {
     const result = { direct: 0, assisting: 0, stabilizing: 0 };
     for (const { exercise, count, muscleModelRevision } of new TrainingAnalytics(this.workouts, this.options).observations()) {
-      const role = MuscleParticipation.role(exercise, part.muscles,muscleModelRevision);
+      const role = MuscleParticipation.role(exercise, part.muscles, muscleModelRevision);
       if (role === "primary") result.direct += count;
       else if (role === "assistant") result.assisting += count;
       else if (role === "stabilizer") result.stabilizing += count;
+      else if (matchesDeclaredZone(exercise, part.slug)) result.direct += count;
     }
     const goal = this.loads.find((l) => l.id === part.zone)?.goal ?? 1;
     return { ...result, goal, ratio: goal > 0 ? result.direct / goal : 0 };
@@ -218,6 +239,7 @@ export class AnatomyPresenter {
   exerciseRole(part: AnatomyPart, exercise: Exercise) {
     const role = MuscleParticipation.role(exercise, part.muscles);
     if (role) return role;
+    if (matchesDeclaredZone(exercise, part.slug)) return "primary";
     if (exercise.source && exercise.provenance.reviewStatus === "source-unreviewed") {
       if (
         !part.slug.includes("-") &&
