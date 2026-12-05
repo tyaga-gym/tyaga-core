@@ -1,4 +1,4 @@
-import { normalizeSearch } from "../lib/search";
+import { normalizeExerciseSearch } from "../lib/search";
 
 /**
  * Порядок результатов поиска упражнений: по близости к запросу, а не по алфавиту.
@@ -14,9 +14,27 @@ import { normalizeSearch } from "../lib/search";
  */
 export type SearchRank = number[];
 
-const words = (text: string) => normalizeSearch(text).split(" ").filter(Boolean);
+const words = (text: string) => normalizeExerciseSearch(text).split(" ").filter(Boolean);
+
+type SearchableExercise = { name: string; nameEn: string; aliases?: string[] };
 
 export class ExerciseSearchRank {
+  static exactName(exercise: SearchableExercise, query: string): string | undefined {
+    if (!query) return undefined;
+    return [exercise.name, exercise.nameEn, ...(exercise.aliases ?? [])]
+      .find((name) => normalizeExerciseSearch(name) === query);
+  }
+
+  static withCuratedMatches<T extends SearchableExercise & { recording: { e1rmEligible?: boolean } }>(
+    server: T[], local: T[], query: string,
+  ): T[] {
+    const normalized = normalizeExerciseSearch(query);
+    const exact = local.filter((exercise) => this.exactName(exercise, normalized) !== undefined);
+    const base = this.withCoreFirst(server, local, query, normalizeExerciseSearch);
+    if (!exact.length) return base;
+    const names = new Set(exact.map((exercise) => normalizeExerciseSearch(exercise.name)));
+    return [...exact, ...base.filter((exercise) => !names.has(normalizeExerciseSearch(exercise.name)))];
+  }
   static rank(query: string, name: string, editorial = false, prominent = false, preferred = false, core = false): SearchRank {
     const wanted = words(query);
     const own = words(name);

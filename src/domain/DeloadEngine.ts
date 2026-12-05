@@ -96,6 +96,9 @@ const MODERATE_AXIAL_IDS = new Set([
   "bulgarian-split-squat",
   "goblet",
   "row-db",
+  "t-bar-row",
+  "landmine-row",
+  "meadows-row",
 ]);
 
 const LOW_AXIAL_IDS = new Set([

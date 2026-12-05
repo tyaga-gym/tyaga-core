@@ -1,5 +1,5 @@
 import type { Exercise, WorkoutExercise } from "../lib/types";
-import { matchesSearch } from "../lib/search";
+import { matchesExerciseSearch, normalizeExerciseSearch } from "../lib/search";
 import { ExerciseSearchRank } from "./ExerciseSearchRank";
 
 export class ExerciseCatalog {
@@ -87,7 +87,7 @@ export class ExerciseCatalog {
   }) {
     const found = this.curated.filter(
       (e) =>
-        matchesSearch(
+        matchesExerciseSearch(
           `${e.name} ${e.nameEn} ${(e.aliases ?? []).join(" ")}`,
           text,
         ) &&
@@ -101,6 +101,11 @@ export class ExerciseCatalog {
           e.equipment === "bodyweight"),
     );
     // При запросе — ближайшие по названию первыми, при пустом остаётся порядок каталога.
-    return ExerciseSearchRank.sort(found, text, (e) => e.name, () => true, (e) => e.recording.e1rmEligible === true, () => false, (e) => ExerciseSearchRank.isCore(e));
+    const normalized = normalizeExerciseSearch(text);
+    // Не меняем порядок базовых движений для общего запроса вроде «тяга».
+    const nameForRank = (e: Exercise) => normalized.includes(" ")
+      ? ExerciseSearchRank.exactName(e, normalized) ?? e.name
+      : e.name;
+    return ExerciseSearchRank.sort(found, text, nameForRank, () => true, (e) => e.recording.e1rmEligible === true, () => false, (e) => ExerciseSearchRank.isCore(e));
   }
 }

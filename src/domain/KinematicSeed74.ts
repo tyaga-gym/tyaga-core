@@ -2,7 +2,7 @@ import { makeDescriptor } from "./KinematicMuscleSolver";
 import type { KinematicDescriptor } from "./KinematicTypesV4";
 
 /**
- * Декларативные физические дескрипторы (KinematicDescriptor) для всех 74 базовых упражнений каталога «Тяги».
+ * Декларативные физические дескрипторы (KinematicDescriptor) для базового каталога «Тяги».
  * Обеспечивают:
  * 1) Tier 0 оффлайн-разметку и мгновенный (<0.1 мс) пересчёт при изменении ExecutionProfile;
  * 2) CI/CD регрессию TC10 против эталонных профилей BiomechanicsCatalogV3.
@@ -400,6 +400,16 @@ export const SEED_KINEMATICS_74: Readonly<Record<string, KinematicDescriptor>> =
     { shoulderPlaneDeg: 55, forearmRotation: "neutral", torsoAngleDeg: 40 },
     { supportType: "free_standing", loadVector: "lever_arc", peakTorqueZone: "mid", implement: "machine" },
   ),
+  "landmine-row": makeDescriptor(
+    { shoulder_extension_sagittal: 1.0, scapular_retraction: 0.75, elbow_flexion: 0.55, spinal_isometric_extension: 0.45 },
+    { shoulderPlaneDeg: 20, forearmRotation: "neutral", torsoAngleDeg: 40 },
+    { supportType: "free_standing", loadVector: "lever_arc", peakTorqueZone: "mid", implement: "barbell" },
+  ),
+  "meadows-row": makeDescriptor(
+    { scapular_retraction: 0.95, shoulder_horizontal_abduction: 0.75, shoulder_extension_sagittal: 0.75, elbow_flexion: 0.55 },
+    { shoulderPlaneDeg: 55, forearmRotation: "pronated", torsoAngleDeg: 35 },
+    { supportType: "free_standing", loadVector: "lever_arc", peakTorqueZone: "lengthened", laterality: "unilateral", implement: "barbell" },
+  ),
   "hammer-row-machine": makeDescriptor(
     { shoulder_extension_sagittal: 1.0, scapular_retraction: 0.7, elbow_flexion: 0.5 },
     { shoulderPlaneDeg: 20, forearmRotation: "neutral", torsoAngleDeg: 80 },
@@ -454,5 +464,25 @@ export const SEED_KINEMATICS_74: Readonly<Record<string, KinematicDescriptor>> =
     { knee_extension: 1.0, hip_extension: 0.6 },
     { stanceFootHeight: "low", stanceWidth: "shoulder", torsoAngleDeg: 75 },
     { supportType: "machine_guided", loadVector: "lever_arc", peakTorqueZone: "lengthened", implement: "machine" },
+  ),
+  "dip-bodyweight": makeDescriptor(
+    { shoulder_horizontal_adduction: 1.0, elbow_extension: 0.8 },
+    { benchAngleDeg: -15, shoulderPlaneDeg: 40, torsoAngleDeg: 65, forearmRotation: "neutral" },
+    { supportType: "free_standing", loadVector: "gravity_vertical", peakTorqueZone: "lengthened", implement: "bodyweight" },
+  ),
+  "step-up-db": makeDescriptor(
+    { knee_extension: 0.9, hip_extension: 0.68 },
+    { torsoAngleDeg: 72, kneeFlexionDeg: 95, hipFlexionDeg: 85 },
+    { supportType: "free_standing", loadVector: "gravity_vertical", peakTorqueZone: "lengthened", laterality: "unilateral", implement: "dumbbell" },
+  ),
+  "curl-preacher-machine": makeDescriptor(
+    { elbow_flexion: 1.0 },
+    { shoulderFlexionDeg: 45, forearmRotation: "supinated", torsoAngleDeg: 80 },
+    { supportType: "machine_guided", loadVector: "cam_variable", peakTorqueZone: "mid", implement: "machine" },
+  ),
+  "crunch-machine": makeDescriptor(
+    { trunk_flexion: 1.0 },
+    { hipFlexionDeg: 90, torsoAngleDeg: 80 },
+    { supportType: "machine_guided", loadVector: "cam_variable", peakTorqueZone: "mid", implement: "machine" },
   ),
 };
