@@ -157,7 +157,7 @@ function daysDiff(fromIso: string, toIso: string): number {
   );
 }
 
-function inferEnergyAndBodyweight(
+export function inferEnergyAndBodyweight(
   accountId: string | undefined,
   today: string,
   timeZone: string | undefined,

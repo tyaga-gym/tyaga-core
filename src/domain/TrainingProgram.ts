@@ -194,7 +194,12 @@ export class TrainingProgram {
     timeZone: string,
     today = localDate(new Date(), timeZone),
     programDate?: string,
-    options?: { cycle?: readonly Routine[]; accountId?: string; longLevers?: boolean },
+    options?: {
+      cycle?: readonly Routine[];
+      accountId?: string;
+      longLevers?: boolean;
+      manualDeload?: boolean;
+    },
   ): Workout {
     const r = this.routine;
     const workout = makeWorkout([], [], timeZone);
@@ -208,10 +213,12 @@ export class TrainingProgram {
       longLevers: options?.longLevers,
       today,
     });
-    const gapDays =
+    const returnPlan =
       laid && r.periodization?.version === "v2" && phaseDate <= today
-        ? LaidDupPlan.cycleGapDays(laidCycle, history, today)
-        : 0;
+        ? LaidDupPlan.cycleReturnState(laidCycle, history, today, {
+            manualDeload: options?.manualDeload,
+          }).plan
+        : null;
     const cycle = laid ? undefined : r.cycle;
     const deload = !laid && this.isDeload(history, phaseDate);
     const built: Workout = {
@@ -317,12 +324,11 @@ export class TrainingProgram {
         }];
       }),
     };
-    return laid ? this.withLaid(built, laid, { gapDays, accountId: options?.accountId }) : built;
+    return laid ? this.withLaid(built, laid, { returnPlan, accountId: options?.accountId }) : built;
   }
   private static detrainEntrySets(
     sets: WorkoutExercise["sets"],
     def: ReturnType<typeof exerciseForEntry>,
-    gapDays: number,
     detrainPlan: DetrainingPlan,
     inv: ProgressionInventory,
   ): WorkoutExercise["sets"] {
@@ -331,10 +337,10 @@ export class TrainingProgram {
       loadMode !== "bodyweight" && loadMode !== "assisted_bodyweight" && def?.recording.type !== "duration";
     const working = sets.filter((s) => !s.warmup);
     if (!working.length) return sets;
-    const keepCount = ProgressionEngine.applyDetrainingToPlan(
+    const keepCount = ProgressionEngine.applyDetrainingPlanToSet(
       working[0].weight,
       working.length,
-      gapDays,
+      detrainPlan,
       loadMode,
       inv,
     ).setsCount;
@@ -346,7 +352,7 @@ export class TrainingProgram {
         if (s.warmup) return s;
         const nextWeight =
           scalableWeight && s.weight > 0
-            ? ProgressionEngine.applyDetrainingToPlan(s.weight, keepCount, gapDays, loadMode, inv).weightKg
+            ? ProgressionEngine.applyDetrainingPlanToSet(s.weight, keepCount, detrainPlan, loadMode, inv).weightKg
             : s.weight;
         const hasHistoryOrPlan = s.weight > 0 || s.reps > 0;
         const nextRir =
@@ -365,7 +371,7 @@ export class TrainingProgram {
   private withLaid(
     workout: Workout,
     plan: LaidDayPlan,
-    options?: { gapDays?: number; accountId?: string },
+    options?: { returnPlan?: DetrainingPlan | null; accountId?: string },
   ): Workout {
     const p = this.routine.periodization!;
     const day = p.day;
@@ -373,11 +379,8 @@ export class TrainingProgram {
     const totalWeeks = LaidDupPlan.totalWeeks(p);
     const isV3 = p.version === "v3";
     const isV2 = p.version === "v2";
-    const gapDays = isV2 && !plan.isDeload ? (options?.gapDays ?? 0) : 0;
-    const detrainPlan = gapDays >= 7 ? ProgressionEngine.evaluateDetraining(gapDays) : null;
-    const detrainInv = detrainPlan?.active
-      ? toProgressionInventory(GymInventoryStore.read(options?.accountId))
-      : null;
+    const detrainPlan = isV2 && !plan.isDeload && options?.returnPlan?.active ? options.returnPlan : null;
+    const inv = toProgressionInventory(GymInventoryStore.read(options?.accountId));
     const detrainPct = detrainPlan?.active ? Math.round((1 - detrainPlan.weightMultiplier) * 100) : 0;
     const week = LaidDupPlan.weekLabel(plan.position, { isDeload: plan.isDeload, totalWeeks, version: p.version });
     const notesParts = [
@@ -385,7 +388,7 @@ export class TrainingProgram {
       week,
       ...(detrainPlan?.active
         ? [
-            `${detrainPlan.label} (${gapDays} дн. без тренировок): мягкий возврат в DUP v2 (−${detrainPct}% веса и снижен объём, RIR ≥ ${detrainPlan.rirFloor}).`,
+            `${detrainPlan.label} (${detrainPlan.gapDays} дн. без тренировок): мягкий возврат в DUP v2 (−${detrainPct}% веса и снижен объём, RIR ≥ ${detrainPlan.rirFloor}).`,
           ]
         : []),
       ...(plan.isDeload
@@ -403,16 +406,35 @@ export class TrainingProgram {
       notes: notesParts.join("\n\n"),
       exercises: workout.exercises.map((entry) => {
         if (entry.exerciseId === plan.liftExerciseId) {
-          const rawSets = LaidDupPlan.liftSets(plan);
-          const sets =
-            detrainPlan?.active && detrainInv
-              ? TrainingProgram.detrainEntrySets(rawSets, exerciseForEntry(entry), gapDays, detrainPlan, detrainInv)
-              : rawSets;
-          const baseNote = LaidDupPlan.describe(plan);
+          const adaptedPull2 =
+            isV2 && !plan.isDeload && day === "pull2"
+              ? LaidDupPlan.adaptV2AuxSets({
+                  day,
+                  entry,
+                  inWave: plan.position.inWave,
+                  subs,
+                  version: p.version,
+                  isPull2Lift: true,
+                  pull2Range: { min: plan.heavy.reps, max: plan.work.reps },
+                  previousSets: entry.sets,
+                  inv,
+                })
+              : null;
+          const rawSets = adaptedPull2 ? adaptedPull2.sets : LaidDupPlan.liftSets(plan);
+          const sets = detrainPlan?.active
+            ? TrainingProgram.detrainEntrySets(rawSets, exerciseForEntry(entry), detrainPlan, inv)
+            : rawSets;
+          const baseNote = [LaidDupPlan.describe(plan), adaptedPull2?.note].filter(Boolean).join(" ");
           const progressionNote = detrainPlan?.active
-            ? `${baseNote}\n${detrainPlan.label} (${gapDays} дн. паузы): −${detrainPct}% веса, ${sets.length} подх., RIR ≥ ${detrainPlan.rirFloor}.`
+            ? `${baseNote}\n${detrainPlan.label} (${detrainPlan.gapDays} дн. паузы): −${detrainPct}% веса, ${sets.length} подх., RIR ≥ ${detrainPlan.rirFloor}.`
             : baseNote;
-          return { ...entry, sets, repMin: undefined, repMax: undefined, progressionNote };
+          return {
+            ...entry,
+            sets,
+            repMin: adaptedPull2?.repMin,
+            repMax: adaptedPull2?.repMax,
+            progressionNote,
+          };
         }
         if (plan.isDeload) {
           const def = exerciseForEntry(entry);
@@ -444,32 +466,29 @@ export class TrainingProgram {
           };
         }
         const reps = LaidDupPlan.auxReps(day, entry.exerciseId, plan.position.inWave, subs, p.version);
+        const adaptedAux = LaidDupPlan.adaptV2AuxSets({
+          day,
+          entry,
+          inWave: plan.position.inWave,
+          subs,
+          version: p.version,
+          previousSets: entry.sets,
+          inv,
+        });
+        const sets = detrainPlan?.active
+          ? TrainingProgram.detrainEntrySets(adaptedAux.sets, exerciseForEntry(entry), detrainPlan, inv)
+          : adaptedAux.sets;
         if (reps !== null) {
-          // Волновая подсобка (push press 4/8/12, наклонный жим 12/4/8 или 12/6/8 в v2): если подходы взялись из истории
-          // с другим числом повторений, подстраиваем повторы под текущую неделю волны, а пустые (без истории) не выдумываем.
-          const tunedSets = entry.sets.map((s) =>
-            !s.warmup && s.reps > 0 && s.reps !== reps ? { ...s, reps } : s,
-          );
-          const sets =
-            detrainPlan?.active && detrainInv
-              ? TrainingProgram.detrainEntrySets(tunedSets, exerciseForEntry(entry), gapDays, detrainPlan, detrainInv)
-              : tunedSets;
-          const workCount = sets.filter((s) => !s.warmup).length;
-          const baseNote = `Волна недели: ${workCount} × ${reps} ${LaidDupPlan.repsWord(reps)} (RPE 8–9) — подбери вес под это число повторений.`;
           return {
             ...entry,
             sets,
             repMin: reps,
             repMax: reps,
             progressionNote: detrainPlan?.active
-              ? `${baseNote} ${detrainPlan.label}: −${detrainPct}% веса, RIR ≥ ${detrainPlan.rirFloor}.`
-              : baseNote,
+              ? `${adaptedAux.note} ${detrainPlan.label}: −${detrainPct}% веса, RIR ≥ ${detrainPlan.rirFloor}.`
+              : adaptedAux.note,
           };
         }
-        const sets =
-          detrainPlan?.active && detrainInv
-            ? TrainingProgram.detrainEntrySets(entry.sets, exerciseForEntry(entry), gapDays, detrainPlan, detrainInv)
-            : entry.sets;
         const addedNote = LaidDupPlan.isAdded(day, entry.exerciseId, subs, p.version)
           ? "Добавлено к оригиналу Лейда: в его таблице этого нет."
           : undefined;
@@ -479,7 +498,9 @@ export class TrainingProgram {
         return {
           ...entry,
           sets,
-          progressionNote: [addedNote, detrainSuffix].filter(Boolean).join(" ") || undefined,
+          ...(adaptedAux.repMin !== undefined ? { repMin: adaptedAux.repMin } : {}),
+          ...(adaptedAux.repMax !== undefined ? { repMax: adaptedAux.repMax } : {}),
+          progressionNote: [addedNote, adaptedAux.note, detrainSuffix].filter(Boolean).join(" ") || undefined,
         };
       }),
     };

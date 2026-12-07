@@ -356,7 +356,8 @@ export class ProgressionEngine {
   /** Сценарий B: Авторегуляция Training Max (TM) в DUP v2 с двухшаговым гистерезисом. */
   static evaluateTmUpdate(input: TMUpdateInput): TMUpdateDecision {
     const deltaReps = input.actualReps - input.targetReps;
-    const deltaRir = (input.actualRIR ?? 1.5) - input.targetRIR;
+    // Если RIR не указан, считаем запас нейтральным (deltaRir = 0), чтобы не искажать оценку по целевому RIR волны.
+    const deltaRir = input.actualRIR === null ? 0 : input.actualRIR - input.targetRIR;
     const pDelta = Math.round((deltaReps + 0.7 * deltaRir) * 100) / 100;
 
     let changePct = 0;
@@ -474,15 +475,14 @@ export class ProgressionEngine {
     };
   }
 
-  /** Применяет модификатор detraining к весу и числу подходов с округлением под инвентарь. */
-  static applyDetrainingToPlan(
+  /** Применяет готовый модификатор detraining к весу и числу подходов с округлением под инвентарь. */
+  static applyDetrainingPlanToSet(
     weightKg: number,
     setsCount: number,
-    gapDays: number,
+    plan: DetrainingPlan,
     loadMode: E1RMLoadMode = "total_external",
     inventory: ProgressionInventory = toProgressionInventory(),
   ): { weightKg: number; setsCount: number; plan: DetrainingPlan } {
-    const plan = ProgressionEngine.evaluateDetraining(gapDays);
     if (!plan.active) return { weightKg, setsCount, plan };
     const nextWeight =
       weightKg > 0
@@ -496,6 +496,23 @@ export class ProgressionEngine {
       Math.round(setsCount * plan.volumeMultiplier),
     );
     return { weightKg: nextWeight, setsCount: nextSets, plan };
+  }
+
+  /** Применяет модификатор detraining к весу и числу подходов с округлением под инвентарь. */
+  static applyDetrainingToPlan(
+    weightKg: number,
+    setsCount: number,
+    gapDays: number,
+    loadMode: E1RMLoadMode = "total_external",
+    inventory: ProgressionInventory = toProgressionInventory(),
+  ): { weightKg: number; setsCount: number; plan: DetrainingPlan } {
+    return ProgressionEngine.applyDetrainingPlanToSet(
+      weightKg,
+      setsCount,
+      ProgressionEngine.evaluateDetraining(gapDays),
+      loadMode,
+      inventory,
+    );
   }
 
   /** Сценарий D: Детектор и детерминированный протокол выхода из плато. */

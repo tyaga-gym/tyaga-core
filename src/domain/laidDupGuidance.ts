@@ -6,6 +6,7 @@ import {
   LAID_REST_SUMMARY,
   LAID_SCHEME,
   LAID_V2_REST_SUMMARY,
+  LAID_V2_WAVE_RIR,
   LAID_WAVE_META,
   LAID_WEEKS,
   isHeavyCompoundAux,
@@ -271,11 +272,12 @@ export function buildWeekGuide(
         "Заключительная неделя 10-недельного цикла DUP v2: Ноги 2 (присед S 100 % ТМ), Жим 1 (H 90 % ТМ). После финиша система посчитает итоговый e1RM и предложит стартовый ТМ на новый цикл.",
     },
   };
+  const v2Rir = LAID_V2_WAVE_RIR[position.wave];
   const baseRirByWave: Record<1 | 2 | 3, string> = isV2
     ? {
-        1: "База: топ RIR 2–3 · откатные RIR 2,5–3",
-        2: "База: топ RIR 1,5–2 · откатные RIR 2–2,5",
-        3: "База: топ RIR 1–1,5 · откатные RIR 1,5–2",
+        1: `База: топ RIR ${LAID_V2_WAVE_RIR[1].heavyLabel} · откатные RIR ${LAID_V2_WAVE_RIR[1].workLabel}`,
+        2: `База: топ RIR ${LAID_V2_WAVE_RIR[2].heavyLabel} · откатные RIR ${LAID_V2_WAVE_RIR[2].workLabel}`,
+        3: `База: топ RIR ${LAID_V2_WAVE_RIR[3].heavyLabel} · откатные RIR ${LAID_V2_WAVE_RIR[3].workLabel}`,
       }
     : {
         1: options.light ? "База: топ RIR 2 · откатные RIR 2–3" : "База: топ RIR 1–2 · откатные RIR 2–3",
@@ -293,9 +295,7 @@ export function buildWeekGuide(
     summary: info.summary,
     baseRir: baseRirByWave[position.wave],
     auxRir: isV2
-      ? position.wave === 3
-        ? "Подсобка: RIR 1–1,5 · изоляция RIR 0–1"
-        : "Подсобка: RIR 1,5–2 · изоляция RIR 1"
+      ? `Подсобка: RIR ${v2Rir.auxLabel} · изоляция RIR ${v2Rir.isoLabel}`
       : "Подсобка и тренажёры: RIR 1–2 (RPE 8–9)",
     restSummary: isV2 ? LAID_V2_REST_SUMMARY : LAID_REST_SUMMARY,
     isDeloadWindow: false,
@@ -417,11 +417,7 @@ export function buildExerciseGuidance(
     }
     const waveRir =
       plan.version === "v2"
-        ? plan.position.wave === 1
-          ? "Топ RIR 2–3 · раб. RIR 2,5–3"
-          : plan.position.wave === 2
-            ? "Топ RIR 1,5–2 · раб. RIR 2–2,5"
-            : "Топ RIR 1–1,5 · раб. RIR 1,5–2"
+        ? `Топ RIR ${LAID_V2_WAVE_RIR[plan.position.wave].heavyLabel} · раб. RIR ${LAID_V2_WAVE_RIR[plan.position.wave].workLabel}`
         : plan.position.wave === 1
           ? "Топ RIR 1–2 · раб. RIR 2–3"
           : plan.position.wave === 2
@@ -431,13 +427,13 @@ export function buildExerciseGuidance(
     const stimTag = plan.version === "v2" && plan.stimulus ? ` · стимул ${plan.stimulus}` : "";
     const bumpNote =
       plan.heavy.repBump || plan.work.repBump
-        ? " Шаг блинов 2,5 кг мал для этой волны — добавлено повторение для прогрессии."
+        ? " Шаг блинов округлил прошлую и текущую волны одинаково — нагрузка скорректирована для плавной прогрессии."
         : "";
     return {
       role: "lift",
       roleLabel: `${plan.version === "v2" ? "DUP v2" : "База DUP"} · Волна ${plan.position.wave}${stimTag}`,
       rirLabel: waveRir,
-      rirPlaceholder: plan.position.wave === 3 ? "1" : plan.version === "v2" && plan.position.wave === 1 ? "2–3" : "1–2",
+      rirPlaceholder: plan.version === "v2" ? LAID_V2_WAVE_RIR[plan.position.wave].heavyLabel : plan.position.wave === 3 ? "1" : "1–2",
       restSeconds: plan.version === "v2" ? (heavyDay ? 210 : 165) : heavyDay ? 240 : 180,
       restLabel: plan.version === "v2" ? (heavyDay ? "3–3,5 мин" : "2,5–3 мин") : heavyDay ? "3–5 мин" : "3–4 мин",
       detail: `Неделя ${Math.max(1, plan.position.raw + 1)}: сначала 1 тяжёлый подход (${plan.heavy.reps} повт.), затем ${plan.work.sets} откатных по ${plan.work.reps}.${bumpNote}`,

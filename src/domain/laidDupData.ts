@@ -512,17 +512,34 @@ export type LaidV2SetRecipe = {
   workPct: number;
 };
 
+/** Единая таблица целевого RIR по волнам DUP v2 (используется в авторегуляции, карточке дня, превью и биомеханическом аудите). */
+export const LAID_V2_WAVE_RIR: Record<
+  1 | 2 | 3,
+  {
+    heavyTarget: number;
+    heavyLabel: string;
+    workTarget: number;
+    workLabel: string;
+    auxLabel: string;
+    isoLabel: string;
+  }
+> = {
+  1: { heavyTarget: 2.5, heavyLabel: "2–3", workTarget: 2.75, workLabel: "2,5–3", auxLabel: "1,5–2", isoLabel: "1" },
+  2: { heavyTarget: 2.0, heavyLabel: "1,5–2", workTarget: 2.25, workLabel: "2–2,5", auxLabel: "1,5–2", isoLabel: "1" },
+  3: { heavyTarget: 1.25, heavyLabel: "1–1,5", workTarget: 2.0, workLabel: "1,5–2", auxLabel: "1–1,5", isoLabel: "0–1" },
+};
+
 /** Матрица процентов (% от TM = 90 % 1ПМ) для приседа, жима лёжа и армейского жима по Волнам 1 / 2 / 3. */
 export const LAID_V2_MAIN_MATRIX: Record<LaidStimulus, [LaidV2SetRecipe, LaidV2SetRecipe, LaidV2SetRecipe]> = {
   H: [
     { heavyReps: 6, heavyPct: 85, workSets: 3, workReps: 10, workPct: 72.5 },
     { heavyReps: 6, heavyPct: 87.5, workSets: 3, workReps: 10, workPct: 75 },
-    { heavyReps: 6, heavyPct: 90, workSets: 3, workReps: 8, workPct: 82.5 },
+    { heavyReps: 6, heavyPct: 90, workSets: 3, workReps: 8, workPct: 80 },
   ],
   M: [
-    { heavyReps: 5, heavyPct: 90, workSets: 3, workReps: 8, workPct: 77.5 },
-    { heavyReps: 4, heavyPct: 92.5, workSets: 3, workReps: 8, workPct: 80 },
-    { heavyReps: 4, heavyPct: 95, workSets: 3, workReps: 6, workPct: 87.5 },
+    { heavyReps: 5, heavyPct: 87.5, workSets: 3, workReps: 8, workPct: 77.5 },
+    { heavyReps: 5, heavyPct: 90, workSets: 3, workReps: 8, workPct: 80 },
+    { heavyReps: 4, heavyPct: 95, workSets: 3, workReps: 6, workPct: 85 },
   ],
   S: [
     { heavyReps: 3, heavyPct: 95, workSets: 3, workReps: 5, workPct: 85 },
@@ -536,17 +553,17 @@ export const LAID_V2_TRAP_MATRIX: Record<LaidStimulus, [LaidV2SetRecipe, LaidV2S
   H: [
     { heavyReps: 5, heavyPct: 87.5, workSets: 2, workReps: 6, workPct: 82.5 },
     { heavyReps: 5, heavyPct: 90, workSets: 2, workReps: 6, workPct: 85 },
-    { heavyReps: 5, heavyPct: 92.5, workSets: 2, workReps: 6, workPct: 85 },
+    { heavyReps: 5, heavyPct: 92.5, workSets: 2, workReps: 6, workPct: 87.5 },
   ],
   M: [
     { heavyReps: 4, heavyPct: 90, workSets: 2, workReps: 5, workPct: 85 },
     { heavyReps: 4, heavyPct: 92.5, workSets: 2, workReps: 5, workPct: 87.5 },
-    { heavyReps: 4, heavyPct: 95, workSets: 2, workReps: 5, workPct: 87.5 },
+    { heavyReps: 4, heavyPct: 95, workSets: 2, workReps: 5, workPct: 90 },
   ],
   S: [
     { heavyReps: 3, heavyPct: 92.5, workSets: 2, workReps: 4, workPct: 87.5 },
     { heavyReps: 3, heavyPct: 95, workSets: 2, workReps: 4, workPct: 90 },
-    { heavyReps: 3, heavyPct: 97.5, workSets: 2, workReps: 4, workPct: 90 },
+    { heavyReps: 3, heavyPct: 97.5, workSets: 2, workReps: 4, workPct: 92.5 },
   ],
 };
 
@@ -640,7 +657,7 @@ export const LAID_V2_SUMMARY_BULLETS: readonly { title: string; detail: string }
     detail: "подкладка под пятки, гакк-присед, наклон гантелями 30°, Пек-Дек, трицепс из-за головы и связка Скотт + наклонная.",
   },
   {
-    title: "57–65 минут вместо 1,5 часов",
+    title: "60–72 минуты вместо 1,5 часов",
     detail: "сбалансированный объём 10–20 подходов на каждую из 13 мышечных групп и автоадаптация ТМ с мягким возвратом после пропусков.",
   },
 ];

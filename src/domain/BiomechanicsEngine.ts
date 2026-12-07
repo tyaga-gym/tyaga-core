@@ -4,6 +4,7 @@ import { exerciseById, exerciseForEntry } from "../lib/catalog";
 import type { Exercise, Routine, SetEntry, Workout, WorkoutExercise } from "../lib/types";
 import { AnalyticsFacts, type FactsOptions } from "./AnalyticsFacts";
 import { DeloadEngine } from "./DeloadEngine";
+import { LAID_V2_WAVE_RIR } from "./laidDupData";
 import { LaidDupPlan, type LaidDay } from "./LaidDupPlan";
 import { MuscleParticipation } from "./MuscleParticipation";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
@@ -487,7 +488,9 @@ export class BiomechanicsEngine {
         const liftEntry = w.exercises.find((e) => e.exerciseId === plan.liftExerciseId);
         const topSet = liftEntry?.sets.find((s) => s.done && !s.warmup);
         if (!topSet) continue;
-        if (topSet.rir !== null && topSet.rir >= 3 && topSet.weight >= plan.heavy.weightKg) {
+        const easyThreshold =
+          plan.version === "v2" ? LAID_V2_WAVE_RIR[plan.position.wave].heavyTarget + 1.0 : 3;
+        if (topSet.rir !== null && topSet.rir >= easyThreshold && topSet.weight >= plan.heavy.weightKg) {
           easyTopSets += 1;
         }
         if (topSet.weight >= plan.heavy.weightKg && topSet.reps < plan.heavy.reps) {
