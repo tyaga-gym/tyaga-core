@@ -1,4 +1,5 @@
 import { AnalyticsFacts, type FactsOptions } from "./AnalyticsFacts";
+import { TrainingVolume } from "./TrainingVolume";
 import {
   estimatedOneRepMax,
   progressKey,
@@ -16,12 +17,14 @@ export interface ChartPoint {
   trend?: number;
   note?: string;
   detail?: string;
+  isPr?: boolean;
 }
 export interface StrengthPoint {
   id: string;
   date: string;
   max: number;
   e1rm: number;
+  volume: number;
   reps: number;
   sets: SetEntry[];
 }
@@ -36,16 +39,34 @@ export class ProgressSeries {
   }
   static metric(entry: WorkoutExercise) {
     const spec = exerciseForEntry(entry)?.recording;
+    const kind = spec?.type === "duration"
+      ? "duration"
+      : spec?.loadMode === "bodyweight"
+        ? "reps"
+        : spec?.loadMode === "assisted_bodyweight"
+          ? "assistance"
+          : "load";
     return {
-      unit:
-        spec?.type === "duration"
-          ? "с"
-          : spec?.loadMode === "bodyweight"
-            ? "повт."
-            : "кг",
-      lowerIsBetter: spec?.loadMode === "assisted_bodyweight",
+      kind,
+      unit: kind === "duration" ? "с" : kind === "reps" ? "повт." : "кг",
+      lowerIsBetter: kind === "assistance",
+      e1rmEligible: spec?.e1rmEligible ?? false,
+    } as const;
+  }
+
+  /** Summarizes an ordered series from strength(); no comparison from a single session. */
+  static summary(entry: WorkoutExercise, points: StrengthPoint[]) {
+    const metric = this.metric(entry);
+    const first = points[0];
+    const latest = points.at(-1);
+    return {
+      ...metric,
+      best: this.best(points, metric.lowerIsBetter),
+      change: first && latest && points.length > 1 ? latest.max - first.max : null,
+      lastSessionE1rm: metric.e1rmEligible ? latest?.e1rm || null : null,
     };
   }
+
   static value(entry: WorkoutExercise, set: SetEntry) {
     const spec = exerciseForEntry(entry)?.recording;
     return spec?.type === "duration"
@@ -78,19 +99,27 @@ export class ProgressSeries {
             b.set.reps - a.set.reps,
         );
         const best = candidates[0];
+        const spec = exerciseForEntry(best.entry)?.recording;
+        const volume =
+          spec &&
+          spec.type !== "duration" &&
+          (spec.loadMode === "total_external" || spec.loadMode === "per_implement")
+            ? candidates.reduce((sum, c) => sum + TrainingVolume.setLoadVolume(c.entry, c.set), 0)
+            : 0;
         return [
           {
             id: w.id,
             date: w.date,
             max: best.value,
             reps:
-              exerciseForEntry(best.entry)?.recording.type === "duration"
+              spec?.type === "duration"
                 ? (best.set.durationSeconds ?? 0)
                 : best.set.reps,
             e1rm: Math.max(
               0,
               ...candidates.map((c) => estimatedOneRepMax(c.set, c.entry) ?? 0),
             ),
+            volume,
             sets: candidates.map((c) => c.set),
           },
         ];

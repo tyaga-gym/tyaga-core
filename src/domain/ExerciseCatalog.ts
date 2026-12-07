@@ -76,6 +76,16 @@ export class ExerciseCatalog {
   curatedExercises() {
     return this.curated;
   }
+  all(): Exercise[] {
+    const byId = new Map<string, Exercise>(this.curated.map((e) => [e.id, e]));
+    for (const ex of this.entries.values()) {
+      if (ex.custom || !byId.has(ex.id)) byId.set(ex.id, ex);
+    }
+    for (const fam of this.families.values()) {
+      byId.set(fam.id, fam);
+    }
+    return [...byId.values()];
+  }
   search({
     text = "",
     zone = "all",

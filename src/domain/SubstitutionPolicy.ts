@@ -298,7 +298,7 @@ export class SubstitutionPolicy {
   }
 }
 
-type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type Store = Pick<Storage, "getItem" | "setItem"> & { removeItem?: (key: string) => void };
 
 /**
  * Локальный список упражнений «Не предлагать» (травма / нет инвентаря / не подходит), изолированный по аккаунту.
@@ -344,8 +344,24 @@ export class ExerciseAvoidStore {
     const s = this.store();
     if (!s) return;
     const key = ExerciseAvoidStore.key(this.accountId);
-    if (!items.length) s.removeItem(key);
-    else s.setItem(key, JSON.stringify(items.slice(-60)));
+    const trimmed = items.slice(-60);
+    if (!trimmed.length && s.removeItem) s.removeItem(key);
+    else s.setItem(key, JSON.stringify(trimmed));
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("tyaga:avoid-exercises-change"));
+    }
+  }
+
+  writeAll(items: AvoidedExercise[]): AvoidedExercise[] {
+    const next = items.filter(
+      (item): item is AvoidedExercise =>
+        !!item &&
+        typeof item.exerciseId === "string" &&
+        item.exerciseId.length > 0 &&
+        ["pain", "equipment", "dislike", "other"].includes(item.reason),
+    );
+    this.write(next);
+    return next;
   }
 
   add(exerciseId: string, reason: AvoidReason, note?: string, timeZone?: string): AvoidedExercise[] {

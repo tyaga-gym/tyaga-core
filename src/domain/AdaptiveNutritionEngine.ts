@@ -52,6 +52,31 @@ export interface DailyNutritionLog {
   readonly partialLog?: boolean;
 }
 
+export interface NutritionCheckinRecord {
+  readonly checkinDate: string;
+  readonly engineMode: EngineMode;
+  readonly tdeeStatus: string;
+  readonly goalMode: GoalMode;
+  readonly priorTdeeKcal: number;
+  readonly adaptiveTdeeKcal: number;
+  readonly uncertaintySdKcal?: number | null;
+  readonly confidence: number;
+  readonly trendWeightKg: number;
+  readonly ratePctPerWeek: number;
+  readonly nextTargetKcal: number | null;
+  readonly kcalDeltaHint?: number | null;
+  readonly safetyFloorKcal: number;
+  readonly safetyFloorHit: boolean;
+  readonly achievedEaKcalPerKgFfm?: number | null;
+  readonly neatPlateauDetected: boolean;
+  readonly dietBreakRecommended: boolean;
+  readonly dietBreakReason: string | null;
+  readonly energyStatus: EnergyStatus;
+  readonly capacityMultiplier: number;
+  readonly adjustmentReason: string;
+  readonly createdAt?: number;
+}
+
 export interface FfmEstimate {
   readonly ffmKg: number;
   readonly method: "body_fat_pct" | FfmFormula;
@@ -1477,6 +1502,9 @@ export class NutritionStore {
     if (!store) return next;
     try {
       store.setItem(this.storageKey, JSON.stringify(next));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("tyaga:nutrition-change"));
+      }
     } catch {
       // Ignore storage quota or private mode failures
     }

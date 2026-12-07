@@ -1,5 +1,5 @@
 import { AnalyticsFacts } from "./AnalyticsFacts";
-import { addCalendarDays, localDate, weekStart } from "../lib/calendar";
+import { addCalendarDays, calendarWeek, daysBetween, localDate } from "../lib/calendar";
 import { DateText } from "./DateText";
 import { volumeSummary, type Workout } from "../lib/model";
 import { PersonalRecordsCalculator } from "./PersonalRecords";
@@ -12,42 +12,66 @@ export const OVERVIEW_PERIODS: { id: OverviewPeriod; label: string }[] = [
   { id: "year", label: "Год" },
   { id: "all", label: "Всё" },
 ];
-export type WeekBucket = { start: string; workouts: number; sets: number; volumeKg: number };
-const daysBetween = (from: string, to: string) => Math.round((Date.parse(to + "T12:00:00Z") - Date.parse(from + "T12:00:00Z")) / 86400000);
-const sameDayBefore = (date: string, years: number, months: number) => {
-  const d = new Date(date + "T12:00:00Z");
-  d.setUTCFullYear(d.getUTCFullYear() - years);
-  const day = d.getUTCDate();
-  d.setUTCDate(1);
-  d.setUTCMonth(d.getUTCMonth() - months);
-  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
-  d.setUTCDate(Math.min(day, last));
-  return d.toISOString().slice(0, 10);
+export type WeekBucket = {
+  start: string;
+  from: string;
+  through: string;
+  workouts: number;
+  sets: number;
+  volumeKg: number;
 };
 /** Equal calendar windows and like-for-like e1RM comparisons; missing baselines remain unknown. */
 export class ProgressOverview {
+  private static monthsBefore(date: string, months: number) {
+    const d = new Date(date + "T12:00:00Z");
+    const day = d.getUTCDate();
+    d.setUTCMonth(d.getUTCMonth() - months, 1);
+    const last = new Date(d);
+    last.setUTCMonth(d.getUTCMonth() + 1, 0);
+    d.setUTCDate(Math.min(day, last.getUTCDate()));
+    return d.toISOString().slice(0, 10);
+  }
+
   /**
    * Сколько дней в периоде, включая сегодняшний. «6 месяцев» и «Год» — от той же даты в прошлом (включительно),
    * чтобы тренировка ровно годичной давности не выпадала; «Всё» — от первой тренировки (не меньше 4 недель).
    */
-  static days(period: OverviewPeriod, workouts: Workout[], timeZone: string, now = new Date()) {
-    const end = localDate(now, timeZone);
+  static days(
+    period: OverviewPeriod,
+    workouts: Workout[],
+    timeZone: string,
+    now = new Date(),
+    end = localDate(now, timeZone),
+  ) {
     if (period === "4w") return 28;
     if (period === "8w") return 56;
     if (period === "12w") return 84;
-    if (period === "6m") return daysBetween(sameDayBefore(end, 0, 6), end) + 1;
-    if (period === "year") return daysBetween(sameDayBefore(end, 1, 0), end) + 1;
-    const first = workouts.reduce((min, w) => (w.date < min ? w.date : min), end);
+    if (period === "6m" || period === "year") {
+      return daysBetween(this.monthsBefore(end, period === "6m" ? 6 : 12), end) + 1;
+    }
+    const eligible = new AnalyticsFacts(workouts, { now, timeZone, through: end }).workouts();
+    const first = eligible.reduce((min, w) => (w.date < min ? w.date : min), end);
     return Math.max(28, daysBetween(first, end) + 1);
   }
 
   /** Недели (с понедельника), в которые попадает период: для графика «по неделям» с подписями месяцев. */
   static weekly(current: Workout[], start: string, end: string, timeZone: string, now = new Date()): WeekBucket[] {
-    const first = weekStart(new Date(start + "T12:00:00Z"), "UTC");
+    const first = calendarWeek(start).from;
     const buckets = new Map<string, WeekBucket>();
-    for (let at = first; at <= end; at = addCalendarDays(at, 7)) buckets.set(at, { start: at, workouts: 0, sets: 0, volumeKg: 0 });
+    for (let at = first; at <= end; at = addCalendarDays(at, 7)) {
+      const sunday = addCalendarDays(at, 6);
+      buckets.set(at, {
+        start: at,
+        from: at < start ? start : at,
+        through: sunday > end ? end : sunday,
+        workouts: 0,
+        sets: 0,
+        volumeKg: 0,
+      });
+    }
     for (const w of current) {
-      const bucket = buckets.get(weekStart(new Date(w.date + "T12:00:00Z"), "UTC"));
+      if (w.date < start || w.date > end) continue;
+      const bucket = buckets.get(calendarWeek(w.date).from);
       if (!bucket) continue;
       bucket.workouts += 1;
       bucket.sets += new AnalyticsFacts([w], { now, timeZone }).sets().length;
@@ -76,15 +100,15 @@ export class ProgressOverview {
     days: number,
     timeZone: string,
     now = new Date(),
+    end = localDate(now, timeZone),
   ) {
-    const end = localDate(now, timeZone),
-      start = addCalendarDays(end, 1 - days),
-      priorStart = addCalendarDays(start, -days);
+    const start = addCalendarDays(end, 1 - days);
+    const priorStart = addCalendarDays(start, -days);
     const options = { now, timeZone };
     const current = new AnalyticsFacts(workouts, { ...options, from: start, through: end }).workouts();
-    const previous = new AnalyticsFacts(workouts, { ...options, from: priorStart, through: addCalendarDays(start,-1) }).workouts();
+    const previous = new AnalyticsFacts(workouts, { ...options, from: priorStart, through: addCalendarDays(start, -1) }).workouts();
     // Недели — календарные (пн–вс), как столбцы графика: «активных» и «всего» считаются одним способом.
-    const weekOf = (date: string) => weekStart(new Date(date + "T12:00:00Z"), "UTC");
+    const weekOf = (date: string) => calendarWeek(date).from;
     const weeks = new Set(current.map((w) => weekOf(w.date)));
     const calendarWeeks = Math.round(daysBetween(weekOf(start), weekOf(end)) / 7) + 1;
     const currentPrs = new PersonalRecordsCalculator(
@@ -102,26 +126,33 @@ export class ProgressOverview {
     });
     const sets = new AnalyticsFacts(current, options).sets().length,
       previousSets = new AnalyticsFacts(previous, options).sets().length;
-    const growth = currentPrs.flatMap((p) => {
-      const before = priorPrs.get(p.key)?.bestE1rm?.e1rm,
-        after = p.bestE1rm?.e1rm;
-      return before && after ? [{ name: p.name, percent: Math.round(((after - before) / before) * 100) }] : [];
-    });
+    const volume = volumeSummary(current, "working", options);
+    const previousVolume = volumeSummary(previous, "working", options);
     return {
-      bestGrowth: growth.length ? growth.reduce((a, b) => (b.percent > a.percent ? b : a)) : null,
       current,
       previous,
       start,
       end,
+      previousStart: priorStart,
+      previousEnd: addCalendarDays(start, -1),
       workouts: current.length,
+      previousWorkouts: previous.length,
       activeWeeks: weeks.size,
       totalWeeks: calendarWeeks,
       days,
       sets,
-      volumeKg: volumeSummary(current,"working",options).total,
-      volumeOmitted: volumeSummary(current,"working",options).omittedSets,      workloadChange: previousSets
+      previousSets,
+      volumeKg: volume.total,
+      previousVolumeKg: previousVolume.total,
+      volumeOmitted: volume.omittedSets,
+      volumeUnknown: volume.unknownWeightRuleSets,
+      workloadChange: previousSets
         ? Math.round(((sets - previousSets) / previousSets) * 100)
         : null,
+      volumeChange:
+        previousVolume.total > 0
+          ? Math.round(((volume.total - previousVolume.total) / previousVolume.total) * 100)
+          : null,
       strengthChange: changes.length
         ? Math.round(changes.reduce((s, c) => s + c, 0) / changes.length)
         : null,

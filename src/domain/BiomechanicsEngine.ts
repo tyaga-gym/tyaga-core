@@ -428,6 +428,7 @@ export class BiomechanicsEngine {
     cycle: readonly Routine[],
     workouts: Workout[],
     today: string,
+    options?: { timeZone?: string; now?: Date },
   ): LaidCycleAudit {
     const slots = LaidDupPlan.slotsFromCycle(cycle);
     const dayNames = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
@@ -463,7 +464,12 @@ export class BiomechanicsEngine {
     if (first) {
       const since = trailingWindow(today, 14).from;
       const cycleRoutineIds = new Set(cycle.map((r) => r.id));
-      const deduped = new AnalyticsFacts(workouts, { from: since, through: today }).workouts();
+      const deduped = new AnalyticsFacts(workouts, {
+        from: since,
+        through: today,
+        timeZone: options?.timeZone,
+        now: options?.now,
+      }).workouts();
       const recent = deduped.filter(
         (w) =>
           !DeloadEngine.isDeloadName(w.name) &&
@@ -476,7 +482,7 @@ export class BiomechanicsEngine {
       for (const w of recent) {
         const routine = cycle.find((r) => r.id === w.routineId);
         if (!routine) continue;
-        const plan = LaidDupPlan.planFor(routine, w.programDate ?? w.date);
+        const plan = LaidDupPlan.planFor(routine, w.programDate ?? w.date, { workouts, cycle });
         if (!plan || plan.isDeload || plan.painFlag || plan.heavy.weightKg <= 0) continue;
         const liftEntry = w.exercises.find((e) => e.exerciseId === plan.liftExerciseId);
         const topSet = liftEntry?.sets.find((s) => s.done && !s.warmup);

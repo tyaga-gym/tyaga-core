@@ -4,6 +4,8 @@ import {
   type ProfileBackup,
 } from "./JournalBackup";
 import type { ThemeId } from "../lib/theme";
+import type { NutritionState } from "./AdaptiveNutritionEngine";
+import type { UserPreferencesPayload } from "./UserPreferences";
 import type { Exercise, Routine, Settings, Workout, MachineInstance, ExecutionProfile } from "../lib/types";
 import { normalizeSearch } from "../lib/search";
 export type ImportFormat = "strong" | "hevy" | "fitnotes" | "tyaga";
@@ -77,6 +79,8 @@ export type ImportPreview = {
     bodyweight?: WeightBackup;
     theme?: ThemeId;
     profile?: ProfileBackup;
+    nutrition?: NutritionState;
+    preferences?: UserPreferencesPayload;
   };
 };
 const months = [
@@ -401,6 +405,8 @@ export class WorkoutImport {
       bodyweight?: unknown;
       theme?: unknown;
       profile?: unknown;
+      nutrition?: unknown;
+      preferences?: unknown;
     };
     try {
       data = JSON.parse(text);
@@ -460,7 +466,9 @@ export class WorkoutImport {
         data.customExercises?.length ||
         data.favorites?.length ||
         data.settings ||
-        data.bodyweight
+        data.bodyweight ||
+        data.nutrition ||
+        data.preferences
       )
     )
       throw new Error("Экспорт пуст.");
@@ -481,6 +489,8 @@ export class WorkoutImport {
           : JournalBackup.weights(data.bodyweight),
       theme: JournalBackup.theme(data.theme),
       profile: JournalBackup.profile(data.profile),
+      nutrition: JournalBackup.nutrition(data.nutrition),
+      preferences: JournalBackup.preferences(data.preferences),
     };
     return result;
   }

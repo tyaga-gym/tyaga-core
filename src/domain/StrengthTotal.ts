@@ -1,4 +1,5 @@
 import { AnalyticsFacts } from "./AnalyticsFacts";
+import { DeloadEngine } from "./DeloadEngine";
 import { PersonalRecordsCalculator } from "./PersonalRecords";
 import { calendarWeekday } from "./TrainingCalendar";
 import type { Workout } from "../lib/types";
@@ -117,7 +118,10 @@ export class StrengthTotal {
     bodyMassKg?: number | null,
     now = new Date(),
   ): StrengthTotalSummary {
-    const prs = new PersonalRecordsCalculator([...workouts], now).calculateRecords(timeZone);
+    const prs = new PersonalRecordsCalculator(
+      workouts.filter((w) => !DeloadEngine.isDeloadName(w.name)),
+      now,
+    ).calculateRecords(timeZone);
     const lifts = {} as Record<BigLiftId, BigLiftStat>;
     for (const id of ["squat", "bench", "deadlift", "ohp"] as const) {
       const meta = LIFT_META[id];

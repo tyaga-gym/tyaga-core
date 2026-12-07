@@ -14,6 +14,7 @@ export interface E1RMInput {
   loadMode: E1RMLoadMode;
   implementCount?: number;
   currentBodyweightKg: number;
+  assistanceKg?: number;
   isWarmup: boolean;
   e1rmEligible: boolean;
 }
@@ -80,7 +81,7 @@ export class OneRepMaxFormulas {
         effectiveWeight = bw + input.weight;
         break;
       case "assisted_bodyweight":
-        effectiveWeight = Math.max(1, bw - input.weight);
+        effectiveWeight = Math.max(1, bw - (input.assistanceKg ?? input.weight));
         break;
       default:
         return empty;

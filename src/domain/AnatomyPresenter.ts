@@ -198,7 +198,9 @@ function matchesDeclaredZone(exercise: Exercise, partSlug: string): boolean {
   if (exercise.primary.length || exercise.muscles.length || !exercise.custom?.declaredZones?.length) {
     return false;
   }
-  return exercise.custom.declaredZones.some((zone) => DECLARED_ZONE_PARTS[zone]?.includes(partSlug));
+  return exercise.custom.declaredZones.some(
+    (zone) => partSlug === `zone-${zone}` || DECLARED_ZONE_PARTS[zone]?.includes(partSlug),
+  );
 }
 
 export class AnatomyPresenter {

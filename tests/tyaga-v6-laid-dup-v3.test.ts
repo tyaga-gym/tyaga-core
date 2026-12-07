@@ -243,9 +243,19 @@ describe("David Laid DUP v3 — Hypertrophy & Strength Max (TC1–TC8)", () => {
     assert.equal(liveReport.regionalCoverageScore, 100);
     assert.equal(liveReport.blindSpots.length, 0);
     assert.ok(liveReport.totalScore >= 98.5, `expected live score >= 98.5, got ${liveReport.totalScore}`);
-    assert.equal(liveReport.volumeBridge.regionFractionalSets.delt_mid, 8);
-    assert.equal(liveReport.volumeBridge.regionFractionalSets.chest_upper, 8.5);
-    assert.equal(liveReport.volumeBridge.regionFractionalSets.chest_mid_lower, 11);
+    const regionFractional = (target: string) =>
+      Math.round(
+        liveVolumes.reduce(
+          (sum, v) =>
+            sum +
+            v.sets *
+              (EXERCISE_PROFILES_V3[v.exerciseId]?.regions.find((r) => r.region === target)?.weight ?? 0),
+          0,
+        ) * 100,
+      ) / 100;
+    assert.equal(regionFractional("delt_mid"), 8);
+    assert.equal(regionFractional("chest_upper"), 8.5);
+    assert.equal(regionFractional("chest_mid_lower"), 11);
 
     const directChestIds = new Set(["bench", "incline-db", "pec-deck-fly", "incline-bar", "dip-weighted"]);
     const directChestSets = liveVolumes

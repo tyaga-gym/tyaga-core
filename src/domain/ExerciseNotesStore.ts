@@ -1,7 +1,7 @@
 const STORAGE_PREFIX = "tyaga-exercise-notes-v1";
 const MAX_NOTE_LENGTH = 300;
 
-type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
 function defaultStorage(): StorageLike | null {
   return typeof localStorage === "undefined" ? null : localStorage;
@@ -74,6 +74,31 @@ export class ExerciseNotesStore {
     }
     try {
       storage?.setItem(storageKey(accountId), JSON.stringify(all));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("tyaga:exercise-notes-change"));
+      }
+    } catch {
+      // Ignore storage quota or private mode failures
+    }
+    return clean;
+  }
+
+  static writeAll(
+    notes: Record<string, string>,
+    accountId?: string,
+    storage: StorageLike | null = defaultStorage(),
+  ): Record<string, string> {
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(notes)) {
+      if (typeof k === "string" && typeof v === "string" && v.trim()) {
+        clean[k] = v.trim().slice(0, MAX_NOTE_LENGTH);
+      }
+    }
+    try {
+      storage?.setItem(storageKey(accountId), JSON.stringify(clean));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("tyaga:exercise-notes-change"));
+      }
     } catch {
       // Ignore storage quota or private mode failures
     }

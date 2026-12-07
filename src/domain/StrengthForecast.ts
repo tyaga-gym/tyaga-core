@@ -2,6 +2,7 @@ import { AnalyticsFacts } from "./AnalyticsFacts";
 import { DeloadEngine } from "./DeloadEngine";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
 import { StrengthTotal, type BigLiftId, type StrengthTotalSummary } from "./StrengthTotal";
+import { TrainingVolume } from "./TrainingVolume";
 import { addCalendarDays, browserTimeZone, localDate } from "../lib/calendar";
 import { exerciseForEntry } from "../lib/catalog";
 import { progressKey } from "../lib/model";
@@ -469,11 +470,12 @@ export class StrengthForecast {
     const longLeversBonusPct = this.longLevers ? 4 : 0;
     const adjustedDots = rawDots !== null && this.longLevers ? round1(rawDots * 1.04) : rawDots;
     const wilks = StrengthForecast.computeWilks(total.totalKg, this.bodyMassKg, this.sex);
-    const tier = StrengthForecast.classifyTier(adjustedDots ?? rawDots);
+    const tier = StrengthForecast.classifyTier(rawDots);
 
     const eligible = new AnalyticsFacts([...this.workouts], {
       now: this.now,
       timeZone: this.timeZone,
+      through: this.today,
     }).workouts();
 
     const perLiftPoints: Record<BigLiftId, Map<string, number>> = {
@@ -535,15 +537,11 @@ export class StrengthForecast {
   }
 
   private static bestEntryE1rm(entry: WorkoutExercise): number {
-    const def = exerciseForEntry(entry);
-    if (!def || !def.recording.e1rmEligible || def.recording.type === "duration") return 0;
     let best = 0;
     for (const set of entry.sets) {
-      if (!set.done || set.warmup) continue;
-      if (set.weight <= 0 || set.reps < 1 || set.reps > 15) continue;
-      const rom = set.execution?.rom ?? entry.execution?.rom;
-      if (rom === "shortened_partial" || rom === "lengthened_partial") continue;
-      const e1rm = OneRepMaxFormulas.round(OneRepMaxFormulas.epley(set.weight, set.reps));
+      const raw = TrainingVolume.e1rm(set, entry);
+      if (raw === null) continue;
+      const e1rm = OneRepMaxFormulas.round(raw);
       if (e1rm > best) best = e1rm;
     }
     return best;

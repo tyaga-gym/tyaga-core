@@ -73,6 +73,7 @@ export interface DeloadEvaluationV2 {
 
 const HIGH_AXIAL_IDS = new Set([
   "squat",
+  "front-squat",
   "deadlift-bar",
   "trap-bar-deadlift",
   "rdl",
@@ -81,6 +82,7 @@ const HIGH_AXIAL_IDS = new Set([
   "good-morning",
   "row-bent-bar",
   "row-yates",
+  "t-bar-row",
 ]);
 
 const MODERATE_AXIAL_IDS = new Set([
@@ -88,29 +90,41 @@ const MODERATE_AXIAL_IDS = new Set([
   "incline-bar",
   "incline-db",
   "flat-db-press",
+  "close-grip-bench",
+  "ohp",
   "ohp-bar",
   "ohp-db",
   "push-press",
   "dip-weighted",
   "lunge-bar",
+  "lunge-reverse",
   "bulgarian-split-squat",
   "goblet",
+  "db-row",
   "row-db",
+  "barbell-hip-thrust",
 ]);
 
 const LOW_AXIAL_IDS = new Set([
   "hack-squat",
   "legpress",
   "pullup",
+  "pullup-weighted",
   "chinup",
   "pullup-assisted",
   "lat-pulldown",
+  "pulldown-reverse",
+  "row",
   "row-cable",
+  "row-v-grip",
+  "row-single-cable",
   "row-chest-supported",
   "hammer-row-machine",
+  "hammer-seated",
   "pulldown-neutral",
   "chest-press-machine",
   "incline-chest-press-machine",
+  "shoulder-press-machine",
   "seated-dip-machine",
   "pendulum-squat",
   "smith-squat",
@@ -487,6 +501,7 @@ export class DeloadEngine {
       const inLast14 = w.date >= last14Start && w.date <= today;
       for (const e of w.exercises) {
         const def = exerciseForEntry(e);
+        const isDuration = def?.recording.type === "duration";
         const mExAxial = DeloadEngine.axialLoadMultiplier(def);
         const mBio = isLongLimbed && mExAxial >= 1.5 ? 1.2 : 1.0;
         const localScale = mExAxial > 0.2 ? 1.0 : 0.6;
@@ -498,13 +513,13 @@ export class DeloadEngine {
               : s.rir !== null && Number.isFinite(s.rir) && s.rir <= 2
                 ? 1.0
                 : 0.7;
-          const mRepsAxial = s.reps <= 5 ? 1.25 : s.reps <= 10 ? 1.0 : 0.75;
-          const mRepsLocal = s.reps <= 5 ? 0.85 : s.reps <= 12 ? 1.0 : 1.15;
+          const mRepsAxial = isDuration ? 0.75 : s.reps <= 5 ? 1.25 : s.reps <= 10 ? 1.0 : 0.75;
+          const mRepsLocal = isDuration ? 1.0 : s.reps <= 5 ? 0.85 : s.reps <= 12 ? 1.0 : 1.15;
           dayAxial += mRir * mRepsAxial * mExAxial * mBio;
           dayLocal += mRir * mRepsLocal * localScale;
           if (inLast14) {
             totalRecentWorkingSets++;
-            if (s.reps <= 5 && mExAxial >= 1.0) heavyLowRepSets++;
+            if (!isDuration && s.reps <= 5 && mExAxial >= 1.0) heavyLowRepSets++;
           }
         }
       }

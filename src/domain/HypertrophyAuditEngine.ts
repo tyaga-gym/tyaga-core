@@ -41,12 +41,6 @@ export interface AuditRecommendation {
   readonly reason: string;
 }
 
-export interface VolumeLandmarksBridge {
-  readonly regionFractionalSets: Readonly<Record<HypertrophyRegionId, number>>;
-  readonly sessionCapWarningRegions: readonly HypertrophyRegionId[];
-  readonly weeklyPlateauRegions: readonly HypertrophyRegionId[];
-}
-
 export interface WeakLinkContext {
   readonly priorityRegions: readonly AuditedHypertrophyRegion[];
 }
@@ -61,7 +55,6 @@ export interface HypertrophyAuditReport {
   readonly jointSafetyScore: number;
   readonly blindSpots: readonly RegionBlindSpot[];
   readonly recommendations: readonly AuditRecommendation[];
-  readonly volumeBridge: VolumeLandmarksBridge;
   readonly totalSets: number;
 }
 
@@ -87,7 +80,6 @@ export class HypertrophyAuditEngine {
     nowMs: number,
     inventory: GymInventoryAdapter = STANDARD_GYM_INVENTORY_ADAPTER,
     weakLinks?: WeakLinkContext,
-    perSessionMaxSets?: Readonly<Partial<Record<HypertrophyRegionId, number>>>,
   ): HypertrophyAuditReport {
     const regionFractionalSets = {} as Record<HypertrophyRegionId, number>;
     for (const r of ALL_HYPERTROPHY_REGIONS) regionFractionalSets[r] = 0;
@@ -293,12 +285,6 @@ export class HypertrophyAuditEngine {
       }
     }
 
-    // VolumeLandmarksBridge (Pelland/Remmert плато >11/сессию и >31/неделю)
-    const weeklyPlateauRegions = ALL_HYPERTROPHY_REGIONS.filter((r) => regionFractionalSets[r] > 31);
-    const sessionCapWarningRegions = perSessionMaxSets
-      ? ALL_HYPERTROPHY_REGIONS.filter((r) => (perSessionMaxSets[r] ?? 0) > 11)
-      : [];
-
     return {
       totalScore,
       regionalCoverageScore,
@@ -309,11 +295,6 @@ export class HypertrophyAuditEngine {
       jointSafetyScore,
       blindSpots,
       recommendations,
-      volumeBridge: {
-        regionFractionalSets,
-        sessionCapWarningRegions,
-        weeklyPlateauRegions,
-      },
       totalSets,
     };
   }
@@ -344,23 +325,12 @@ export class HypertrophyAuditEngine {
     }).workouts();
 
     const weeklyMap = new Map<string, number>();
-    const sessionMax: Partial<Record<HypertrophyRegionId, number>> = {};
 
     for (const w of weekWorkouts) {
-      const sessionRegions: Partial<Record<HypertrophyRegionId, number>> = {};
       for (const e of w.exercises) {
         const working = e.sets.filter((s) => s.done && !s.warmup).length;
         if (working <= 0) continue;
         weeklyMap.set(e.exerciseId, (weeklyMap.get(e.exerciseId) ?? 0) + working);
-        const prof = EXERCISE_PROFILES_V3[e.exerciseId];
-        if (prof) {
-          for (const rc of prof.regions) {
-            sessionRegions[rc.region] = (sessionRegions[rc.region] ?? 0) + working * rc.weight;
-          }
-        }
-      }
-      for (const [r, val] of Object.entries(sessionRegions) as Array<[HypertrophyRegionId, number]>) {
-        if (val > (sessionMax[r] ?? 0)) sessionMax[r] = val;
       }
     }
 
@@ -376,7 +346,6 @@ export class HypertrophyAuditEngine {
       now.getTime(),
       options.inventory ?? STANDARD_GYM_INVENTORY_ADAPTER,
       options.weakLinks,
-      sessionMax,
     );
   }
 

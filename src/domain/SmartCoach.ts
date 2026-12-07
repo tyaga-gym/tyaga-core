@@ -1,4 +1,4 @@
-import { addCalendarDays } from "../lib/calendar";
+import { addCalendarDays, localDate } from "../lib/calendar";
 import type { Muscle, Routine, Workout } from "../lib/types";
 import { AdaptiveNutritionEngine, NutritionStore } from "./AdaptiveNutritionEngine";
 import { AnalyticsFacts } from "./AnalyticsFacts";
@@ -26,6 +26,7 @@ import {
   toProgressionInventory,
   type DetrainingPlan,
 } from "./ProgressionEngine";
+import { ExecutionIdentity } from "./ExecutionIdentity";
 import { ExerciseAvoidStore } from "./SubstitutionPolicy";
 import { TrainingCalendar } from "./TrainingCalendar";
 import { TrainingProgram } from "./TrainingProgram";
@@ -94,8 +95,10 @@ export interface CoachInsight {
 }
 
 export interface LiftTrend {
+  key: string;
   exerciseId: string;
   name: string;
+  context?: string;
   recentE1rm: number;
   priorE1rm: number;
   changePct: number;
@@ -226,27 +229,39 @@ export class SmartCoach {
     routines: Routine[],
     today: string,
     timeZone?: string,
-    now = new Date(),
+    now?: Date,
     accountId?: string,
     deload?: DeloadPlanRecord | null,
     options?: SmartCoachAnalyzeOptions,
   ): SmartCoachReport {
-    const bio = BiomechanicsEngine.analyzeWeek(workouts, today, { timeZone, now });
+    const effectiveNow =
+      now ??
+      (localDate(new Date(), timeZone) === today
+        ? new Date()
+        : new Date(`${today}T12:00:00Z`));
+    const bio = BiomechanicsEngine.analyzeWeek(workouts, today, { timeZone, now: effectiveNow });
     const readiness = MuscleReadiness.fromWorkouts(workouts, today, timeZone);
-    const volumeWeek = VolumeLandmarksCalculator.assessWeek(workouts, today, { timeZone, now });
-    const deloadAssessment = DeloadEngine.assessFatigue(workouts, now, timeZone);
+    const volumeWeek = VolumeLandmarksCalculator.assessWeek(workouts, today, { timeZone, now: effectiveNow });
+    const deloadAssessment = DeloadEngine.assessFatigue(workouts, effectiveNow, timeZone);
     const rirDrift = deloadAssessment.rirDrift ?? null;
 
     // Выполнение плана за последние 14 дней (decision metric #1)
     let planned14 = 0;
     let done14 = 0;
     if (routines.length > 0) {
+      const routinesWithHistory = new Set(
+        workouts.map((w) => w.routineId).filter((id): id is string => Boolean(id)),
+      );
       for (let d = 13; d >= 0; d--) {
         const dayIso = addCalendarDays(today, -d);
         const slots = TrainingCalendar.onDate(routines, dayIso);
         for (const slot of slots) {
+          const isLaid = Boolean(LaidDupPlan.periodizationOf(slot.routine));
+          if (!isLaid && !routinesWithHistory.has(slot.routine.id)) continue;
+          const completed = Boolean(TrainingCalendar.completed(slot, workouts));
+          if (d === 0 && !completed) continue;
           planned14++;
-          if (TrainingCalendar.completed(slot, workouts)) done14++;
+          if (completed) done14++;
         }
       }
     }
@@ -282,14 +297,16 @@ export class SmartCoach {
     const start7 = addCalendarDays(today, -6);
     const start28 = addCalendarDays(today, -27);
     const start56 = addCalendarDays(today, -55);
-    const recent7 = new AnalyticsFacts(workouts, { from: start7, through: today, timeZone, now }).workouts();
-    const recent28 = new AnalyticsFacts(workouts, { from: start28, through: today, timeZone, now }).workouts();
+    const recent7 = new AnalyticsFacts(workouts, { from: start7, through: today, timeZone, now: effectiveNow }).workouts();
+    const recent28 = new AnalyticsFacts(workouts, { from: start28, through: today, timeZone, now: effectiveNow }).workouts();
+    const hasData = recent28.length > 0;
     const acuteSets = bio.workingSets;
-    const total28Sets = new AnalyticsFacts(workouts, { from: start28, through: today, timeZone, now }).sets().length;
+    const total28Sets = new AnalyticsFacts(workouts, { from: start28, through: today, timeZone, now: effectiveNow }).sets().length;
     const chronicWeeklyAvg = round1(total28Sets / 4);
+    const prior21Sets = Math.max(0, total28Sets - acuteSets);
 
-    // ACWR (Acute:Chronic Workload Ratio): острый 7д объём / хроническая 4-недельная база
-    const acwr = chronicWeeklyAvg >= 6 ? round2(acuteSets / chronicWeeklyAvg) : null;
+    // ACWR (Acute:Chronic Workload Ratio): острый 7д объём / хроническая 4-недельная база (требуем ≥1 пред. нед.)
+    const acwr = prior21Sets >= 6 && chronicWeeklyAvg >= 6 ? round2(acuteSets / chronicWeeklyAvg) : null;
     const acwrLabel =
       acwr === null
         ? "Набираем базу"
@@ -299,7 +316,7 @@ export class SmartCoach {
             ? "Оптимальная зона"
             : "Спад объёма";
 
-    const ratios = new PersonalRecordsCalculator(recent28, now).calculateRatios(timeZone);
+    const ratios = new PersonalRecordsCalculator(recent28, effectiveNow).calculateRatios(timeZone);
 
     // Перегруженные (выше MRV своей зоны) и недогруженные (<6 экв. подх./нед) мышцы
     const overloadedMuscles = volumeWeek.assessments
@@ -316,16 +333,17 @@ export class SmartCoach {
             .map((a) => ({ muscle: a.muscle, name: a.muscleName, sets: round1(a.actualSets) }))
         : [];
 
-    // Детектор прогресса и плато по e1RM (последние 21 день против 22–56 дней назад)
+    // Детектор прогресса и плато по e1RM (последние 21 день против 22–56 дней назад; исключаем разгрузки)
     const splitDate = addCalendarDays(today, -21);
+    const nonDeloadWorkouts = workouts.filter((w) => !DeloadEngine.isDeloadName(w.name));
     const recentPrs = new PersonalRecordsCalculator(
-      new AnalyticsFacts(workouts, { from: splitDate, through: today, timeZone, now }).workouts(),
-      now,
+      new AnalyticsFacts(nonDeloadWorkouts, { from: splitDate, through: today, timeZone, now: effectiveNow }).workouts(),
+      effectiveNow,
     ).calculateRecords(timeZone);
     const priorPrs = new Map(
       new PersonalRecordsCalculator(
-        new AnalyticsFacts(workouts, { from: start56, through: addCalendarDays(splitDate, -1), timeZone, now }).workouts(),
-        now,
+        new AnalyticsFacts(nonDeloadWorkouts, { from: start56, through: addCalendarDays(splitDate, -1), timeZone, now: effectiveNow }).workouts(),
+        effectiveNow,
       )
         .calculateRecords(timeZone)
         .map((p) => [p.key, p]),
@@ -347,8 +365,10 @@ export class SmartCoach {
             ? "moderate"
             : "low";
       liftTrends.push({
+        key: pr.key,
         exerciseId: pr.exerciseId,
         name: pr.name,
+        ...(pr.context ? { context: pr.context } : {}),
         recentE1rm: pr.bestE1rm.e1rm,
         priorE1rm: prior.bestE1rm.e1rm,
         changePct,
@@ -361,10 +381,16 @@ export class SmartCoach {
 
     // Аудит цикла Дэвида Лейда и проверка активной разгрузочной недели
     const laidCycles = LaidDupPlan.cycles(routines);
-    const laidAudit = laidCycles.length > 0 ? BiomechanicsEngine.auditLaidCycle(laidCycles[0], workouts, today) : null;
+    const laidAudit = laidCycles.length > 0
+      ? BiomechanicsEngine.auditLaidCycle(laidCycles[0], workouts, today, { timeZone, now: effectiveNow })
+      : null;
     const isManualDeload = !!deload && deload.until >= today;
+    const recentCutoff35 = addCalendarDays(today, -35);
     const periodicDeloadRoutine = routines.find(
-      (r) => !LaidDupPlan.periodizationOf(r) && new TrainingProgram(r).isDeload(workouts, today),
+      (r) =>
+        !LaidDupPlan.periodizationOf(r) &&
+        workouts.some((w) => w.routineId === r.id && w.date >= recentCutoff35 && w.date <= today) &&
+        new TrainingProgram(r).isDeload(workouts, today),
     );
     const laidStates = laidCycles.map((c) => ({ cycle: c, state: LaidDupPlan.cycleState(c, workouts, today) }));
     const laidDeloadEntry = laidStates.find((x) => x.state.isCurrentDeload);
@@ -386,6 +412,82 @@ export class SmartCoach {
             ? { active: true, reason: "Первая неделя после завершения цикла Дэвида Лейда" }
             : null;
     const isDeloadWeek = !!activeDeload?.active;
+
+    // === Модуль 6: SmartCoach v2 (определяем состояние и правила тишины до генерации инсайтов) ===
+    const { energyStatus, currentBodyweightKg } = inferEnergyAndBodyweight(
+      accountId,
+      today,
+      timeZone,
+      options,
+    );
+    const isLongLimbed = options?.isLongLimbed ?? BiomechanicsProfileStore.read(undefined, accountId).longLevers;
+    const jointS5 = new JointGuardEngine().evaluateDeloadS5(
+      JointPainStore.read(undefined, effectiveNow.getTime(), accountId),
+      effectiveNow.getTime(),
+    );
+    const deloadV2 = DeloadEngine.evaluateV2(workouts, {
+      now: effectiveNow,
+      today,
+      timeZone,
+      isLongLimbed,
+      energyStatus,
+      currentBodyweightKg,
+      painFlagsCount: Math.max(painFlagsSummary.count, jointS5.painFlagsCount),
+      corePainRepeated: jointS5.corePainRepeated,
+    });
+    const readinessV2 = MuscleReadiness.fromWorkoutsV2(workouts, today, timeZone, now);
+
+    const pastCompletedDates = workouts
+      .filter((w) => w.date <= today && w.exercises.some((e) => e.sets.some((s) => s.done && !s.warmup)))
+      .map((w) => w.date)
+      .sort();
+    const lastWorkoutDate = pastCompletedDates[pastCompletedDates.length - 1] ?? null;
+    const gapDays = lastWorkoutDate ? daysDiff(lastWorkoutDate, today) : 0;
+    const detraining = ProgressionEngine.evaluateDetraining(gapDays);
+
+    const baseGroups = new Set(["erectors", "hamstrings", "quads", "chest", "lats_upper_back"]);
+    const recoveringBase = readinessV2.filter((g) => baseGroups.has(g.id) && g.readinessPct < 75);
+
+    let coachStateV2: CoachStateV2 = "PEAK_PROGRESSIVE";
+    let stateLabelV2 = "По журналу";
+    let verdictV2 = deloadV2.summary;
+
+    if (isDeloadWeek) {
+      coachStateV2 = "DELOAD_ACTIVE";
+      stateLabelV2 = "Режим разгрузки";
+      verdictV2 = activeDeload?.reason
+        ? `${activeDeload.reason} — держи целевой RIR 3–4 без гонки за весами.`
+        : "Идёт плановая разгрузка — сбрось усталость перед следующей волной.";
+    } else if (deloadV2.status === "pain_reported") {
+      coachStateV2 = "MANAGE_FATIGUE";
+      stateLabelV2 = "Отметки боли";
+      verdictV2 = deloadV2.summary;
+    } else if (deloadV2.status === "deload_recommended") {
+      coachStateV2 = "OVERLOAD_WARNING";
+      stateLabelV2 = "Сигналы нагрузки";
+      verdictV2 = deloadV2.summary;
+    } else if (detraining.active) {
+      coachStateV2 = "MANAGE_FATIGUE";
+      stateLabelV2 = "Возврат после паузы";
+      verdictV2 = `Перерыв ${detraining.gapDays} дн. — начни с ${Math.round(detraining.weightMultiplier * 100)} % веса и ${Math.round(detraining.volumeMultiplier * 100)} % объёма (RIR ${detraining.rirFloor}+).`;
+    } else if (!hasData) {
+      coachStateV2 = "NO_DATA";
+      stateLabelV2 = "Недостаточно данных";
+      verdictV2 = "Нет недавних записей о выполненных рабочих подходах. Это не означает, что нагрузка была нулевой.";
+    } else if (recoveringBase.length > 0 || deloadV2.status === "productive_overreach") {
+      coachStateV2 = "MANAGE_FATIGUE";
+      stateLabelV2 = "Недавняя нагрузка";
+      verdictV2 = recoveringBase.length
+        ? "На несколько групп недавно пришлась нагрузка. Индекс не измеряет, восстановились ли они."
+        : deloadV2.summary;
+    }
+
+    // Правила тишины (Silence Rules): при DELOAD_ACTIVE / OVERLOAD_WARNING / Pain / Detraining подавляем повышения и плато
+    const silenceActive =
+      coachStateV2 === "DELOAD_ACTIVE" ||
+      coachStateV2 === "OVERLOAD_WARNING" ||
+      deloadV2.status === "pain_reported" ||
+      detraining.active;
 
     // Генерация приоритетных инсайтов
     const insights: CoachInsight[] = [];
@@ -452,7 +554,7 @@ export class SmartCoach {
           action: "Замени часть подсобки на варианты без осевой нагрузки (жим ногами, сгибания ног, тяга с упором грудью).",
           metric: `${bio.axialHardSets} осевых`,
         });
-      } else if (sig.id === "junk-volume") {
+      } else if (sig.id === "junk-volume" && !isDeloadWeek && !silenceActive) {
         insights.push({
           id: "coach-junk",
           category: "underload",
@@ -474,8 +576,8 @@ export class SmartCoach {
       }
     }
 
-    // 4. Недогруженность по ACWR или отстающим группам (в разгрузочную неделю спад объёма — норма, не предупреждаем)
-    if (!isDeloadWeek && acwr !== null && acwr < 0.7 && acuteSets < 18) {
+    // 4. Недогруженность по ACWR или отстающим группам (в разгрузочную неделю / при тишине спад объёма — норма, не предупреждаем)
+    if (!isDeloadWeek && !silenceActive && acwr !== null && acwr < 0.7 && acuteSets < 18) {
       insights.push({
         id: "acwr-underload",
         category: "underload",
@@ -487,7 +589,7 @@ export class SmartCoach {
       });
     }
 
-    if (!isDeloadWeek && underloadedMuscles.length > 0 && acuteSets >= 10) {
+    if (!isDeloadWeek && !silenceActive && underloadedMuscles.length > 0 && acuteSets >= 10) {
       const list = underloadedMuscles.slice(0, 3).map((m) => `${m.name} (${m.sets})`).join(", ");
       insights.push({
         id: "muscle-underload",
@@ -540,7 +642,7 @@ export class SmartCoach {
         metric: `${top.changePct}%`,
       });
     }
-    if (plateaus.length > 0 && dips.length === 0) {
+    if (!silenceActive && plateaus.length > 0 && dips.length === 0) {
       const top = plateaus[0];
       insights.push({
         id: "strength-plateau",
@@ -568,6 +670,7 @@ export class SmartCoach {
     // 7. Фидбек по Дэвиду Лейду (если есть цикл)
     if (laidAudit) {
       for (const sig of laidAudit.topSetFeedback) {
+        if (silenceActive && sig.id === "laid-easy-topsets") continue;
         insights.push({
           id: `coach-${sig.id}`,
           category: sig.id === "laid-missed-reps" ? "overload" : "balance",
@@ -585,7 +688,6 @@ export class SmartCoach {
     }
 
     // Расчёт интегрального балла готовности/баланса (0–100)
-    const hasData = recent28.length > 0;
     let score = hasData ? 86 : 0;
     const overloadFlags = insights.filter((i) => i.category === "overload" && (i.severity === "warn" || i.severity === "critical"));
     const underloadFlags = insights.filter((i) => i.category === "underload");
@@ -627,7 +729,15 @@ export class SmartCoach {
       headline = "В целом идёшь хорошо, но есть 1–2 точки, которые стоит подправить.";
     }
 
-    // Рекомендация следующей тренировки
+    // Рекомендация следующей тренировки (RIR согласован с состоянием v2)
+    const v2RecommendedRir =
+      coachStateV2 === "DELOAD_ACTIVE"
+        ? "RIR 3–4"
+        : coachStateV2 === "OVERLOAD_WARNING"
+          ? (deloadV2.protocolParams ? `RIR ${deloadV2.protocolParams.targetRIRFloor}+` : "RIR 3–4")
+          : detraining.active && detraining.rirFloor !== null
+            ? `RIR ${detraining.rirFloor}+`
+            : null;
     const freshGroups = readiness.filter((r) => r.state === "ready");
     const focusLabels = (freshGroups.length ? freshGroups : readiness.slice().sort((a, b) => b.ratio - a.ratio))
       .slice(0, 2)
@@ -645,20 +755,20 @@ export class SmartCoach {
       : !hasData
         ? {
             focusLabels: ["Всё тело"],
-            recommendedRir: "RIR 2–3",
+            recommendedRir: v2RecommendedRir ?? "RIR 2–3",
             headline: "Начни с базовой тренировки",
             reason: "Отметь веса и RIR — со второй сессии алгоритм подстроится под твой темп.",
           }
         : status === "overloaded"
           ? {
               focusLabels: focusLabels.length ? focusLabels : ["Лёгкое восстановление"],
-              recommendedRir: "RIR 3–4",
+              recommendedRir: v2RecommendedRir ?? "RIR 3–4",
               headline: `Разгрузочный акцент: ${focusLabels.join(" + ")}`,
               reason: "Сократи рабочие подходы на 30–50 % и не ходи в отказ, чтобы сбросить накопленную усталость.",
             }
           : {
               focusLabels,
-              recommendedRir: "RIR 1–2",
+              recommendedRir: v2RecommendedRir ?? "RIR 1–2",
               headline: "Нагрузка по записям",
               reason: "История тренировок не измеряет восстановление. Сопоставь записи с самочувствием.",
             };
@@ -667,112 +777,47 @@ export class SmartCoach {
     const sevRank: Record<CoachSeverity, number> = { critical: 0, warn: 1, good: 2, info: 3 };
     insights.sort((a, b) => sevRank[a.severity] - sevRank[b.severity]);
 
-    // === Модуль 6: SmartCoach v2 (интеграция модулей 1–5 с жёстким UX-бюджетом и Silence Rules) ===
-    const { energyStatus, currentBodyweightKg } = inferEnergyAndBodyweight(
-      accountId,
-      today,
-      timeZone,
-      options,
-    );
-    const isLongLimbed = options?.isLongLimbed ?? BiomechanicsProfileStore.read(undefined, accountId).longLevers;
-    const jointS5 = new JointGuardEngine().evaluateDeloadS5(
-      JointPainStore.read(undefined, now.getTime(), accountId),
-      now.getTime(),
-    );
-    const deloadV2 = DeloadEngine.evaluateV2(workouts, {
-      now,
-      today,
-      timeZone,
-      isLongLimbed,
-      energyStatus,
-      currentBodyweightKg,
-      painFlagsCount: Math.max(painFlagsSummary.count, jointS5.painFlagsCount),
-      corePainRepeated: jointS5.corePainRepeated,
-    });
-    const readinessV2 = MuscleReadiness.fromWorkoutsV2(workouts, today, timeZone, now);
-
-    // Определяем перерыв с последней завершённой тренировки (Detraining)
-    const pastCompletedDates = workouts
-      .filter((w) => w.date <= today && w.exercises.some((e) => e.sets.some((s) => s.done && !s.warmup)))
-      .map((w) => w.date)
-      .sort();
-    const lastWorkoutDate = pastCompletedDates[pastCompletedDates.length - 1] ?? null;
-    const gapDays = lastWorkoutDate ? daysDiff(lastWorkoutDate, today) : 0;
-    const detraining = ProgressionEngine.evaluateDetraining(gapDays);
-
-    // Определяем интегральный статус SmartCoach v2 (без бессмысленных произвольных баллов)
-    const baseGroups = new Set(["erectors", "hamstrings", "quads", "chest", "lats_upper_back"]);
-    const recoveringBase = readinessV2.filter((g) => baseGroups.has(g.id) && g.readinessPct < 75);
-
-    let coachStateV2: CoachStateV2 = "PEAK_PROGRESSIVE";
-    let stateLabelV2 = "По журналу";
-    let verdictV2 = deloadV2.summary;
-
-    if (isDeloadWeek) {
-      coachStateV2 = "DELOAD_ACTIVE";
-      stateLabelV2 = "Режим разгрузки";
-      verdictV2 = activeDeload?.reason
-        ? `${activeDeload.reason} — держи целевой RIR 3–4 без гонки за весами.`
-        : "Идёт плановая разгрузка — сбрось усталость перед следующей волной.";
-    } else if (deloadV2.status === "pain_reported") {
-      coachStateV2 = "MANAGE_FATIGUE";
-      stateLabelV2 = "Отметки боли";
-      verdictV2 = deloadV2.summary;
-    } else if (deloadV2.status === "deload_recommended") {
-      coachStateV2 = "OVERLOAD_WARNING";
-      stateLabelV2 = "Сигналы нагрузки";
-      verdictV2 = deloadV2.summary;
-    } else if (detraining.active) {
-      coachStateV2 = "MANAGE_FATIGUE";
-      stateLabelV2 = "Возврат после паузы";
-      verdictV2 = `Перерыв ${detraining.gapDays} дн. — начни с ${Math.round(detraining.weightMultiplier * 100)} % веса и ${Math.round(detraining.volumeMultiplier * 100)} % объёма (RIR ${detraining.rirFloor}+).`;
-    } else if (!hasData) {
-      coachStateV2 = "NO_DATA";
-      stateLabelV2 = "Недостаточно данных";
-      verdictV2 = "Нет недавних записей о выполненных рабочих подходах. Это не означает, что нагрузка была нулевой.";
-    } else if (recoveringBase.length > 0 || deloadV2.status === "productive_overreach") {
-      coachStateV2 = "MANAGE_FATIGUE";
-      stateLabelV2 = "Недавняя нагрузка";
-      verdictV2 = recoveringBase.length
-        ? "На несколько групп недавно пришлась нагрузка. Индекс не измеряет, восстановились ли они."
-        : deloadV2.summary;
-    }
-
-    // Правила тишины (Silence Rules): при DELOAD_ACTIVE / OVERLOAD_WARNING / Detraining подавляем повышения и плато
-    const silenceActive =
-      coachStateV2 === "DELOAD_ACTIVE" ||
-      coachStateV2 === "OVERLOAD_WARNING" ||
-      deloadV2.status === "pain_reported" ||
-      detraining.active;
-
     // Расчёт рекомендаций повышения веса DDP (строго подавляется при silenceActive)
     const weightIncreaseRecommendations: WeightIncreaseRecommendationV2[] = [];
     if (!silenceActive && hasData) {
       const inv = toProgressionInventory(GymInventoryStore.read());
       const seenEx = new Set<string>();
+      const eligibleWorkouts = new AnalyticsFacts(workouts, {
+        through: today,
+        timeZone,
+        now: effectiveNow,
+      })
+        .workouts()
+        .filter((w) => !DeloadEngine.isDeloadName(w.name))
+        .sort((a, b) => b.date.localeCompare(a.date));
+
       for (const r of routines) {
         if (r.progression !== "double" || LaidDupPlan.periodizationOf(r)) continue;
         for (const plan of r.exercises) {
           if (seenEx.has(plan.exerciseId) || painExerciseIds.has(plan.exerciseId)) continue;
           const def = exerciseForEntry(plan);
           if (!def || !def.recording.e1rmEligible) continue;
-          // Ищем последнюю неразгрузочную сессию этого упражнения
-          const lastW = workouts
-            .filter(
-              (w) =>
-                w.date <= today &&
-                !DeloadEngine.isDeloadName(w.name) &&
-                w.exercises.some(
-                  (e) =>
-                    e.exerciseId === plan.exerciseId &&
-                    e.sets.some((s) => s.done && !s.warmup && s.weight > 0),
-                ),
-            )
-            .sort((a, b) => b.date.localeCompare(a.date))[0];
-          if (!lastW) continue;
-          const entry = lastW.exercises.find((e) => e.exerciseId === plan.exerciseId);
-          if (!entry) continue;
-          const prevSets = entry.sets
+          const hasPlanContext = Boolean(
+            plan.machineInstanceId ||
+            plan.equipmentNote ||
+            plan.execution ||
+            (plan.performedSides && plan.performedSides !== "both"),
+          );
+          const planKey = hasPlanContext ? ExecutionIdentity.key(plan) : null;
+          let matchedEntry: Workout["exercises"][number] | undefined;
+          for (const w of eligibleWorkouts) {
+            const candidate = w.exercises.find((e) => {
+              if (e.exerciseId !== plan.exerciseId) return false;
+              if (!e.sets.some((s) => s.done && !s.warmup && s.weight > 0)) return false;
+              return planKey ? ExecutionIdentity.key(e) === planKey : true;
+            });
+            if (candidate) {
+              matchedEntry = candidate;
+              break;
+            }
+          }
+          if (!matchedEntry) continue;
+          const prevSets = matchedEntry.sets
             .filter((s) => s.done && !s.warmup && s.weight > 0)
             .map((s) => ({ weight: s.weight, reps: s.reps, rir: s.rir }));
           if (!prevSets.length) continue;
@@ -784,17 +829,17 @@ export class SmartCoach {
             loadMode: def.recording.loadMode,
             inventory: inv,
           });
-          const firstUpgrade = recs.find((rec) => rec.action === "increase_weight");
-          if (firstUpgrade) {
+          const topUpgrade = recs[0]?.action === "increase_weight" ? recs[0] : undefined;
+          if (topUpgrade) {
             seenEx.add(plan.exerciseId);
-            const prevW = prevSets[firstUpgrade.setIndex].weight;
+            const prevW = prevSets[0].weight;
             weightIncreaseRecommendations.push({
               exerciseId: plan.exerciseId,
               name: def.name,
               fromKg: prevW,
-              toKg: firstUpgrade.recommendedWeight,
-              targetReps: firstUpgrade.recommendedReps,
-              label: `${def.name}: ${prevW} → ${firstUpgrade.recommendedWeight} кг × ${firstUpgrade.recommendedReps}`,
+              toKg: topUpgrade.recommendedWeight,
+              targetReps: topUpgrade.recommendedReps,
+              label: `${def.name}: ${prevW} → ${topUpgrade.recommendedWeight} кг × ${topUpgrade.recommendedReps}`,
             });
           }
         }
@@ -804,16 +849,30 @@ export class SmartCoach {
     // Детектор плато по RIR-нормализованному e1RM (подавляется при silenceActive)
     const plateauActions: CoachActionV2[] = [];
     if (!silenceActive && hasData) {
-      const p35Start = addCalendarDays(today, -35);
-      const recent35 = new AnalyticsFacts(workouts, {
-        from: p35Start,
+      const allUpToToday = new AnalyticsFacts(workouts, {
         through: today,
         timeZone,
-        now,
+        now: effectiveNow,
       }).workouts();
+      const earliestDateByEx = new Map<string, string>();
+      for (const w of allUpToToday) {
+        if (DeloadEngine.isDeloadName(w.name)) continue;
+        for (const e of w.exercises) {
+          if (!e.sets.some((s) => s.done && !s.warmup)) continue;
+          const cur = earliestDateByEx.get(e.exerciseId);
+          if (!cur || w.date < cur) earliestDateByEx.set(e.exerciseId, w.date);
+        }
+      }
+
+      const p35Start = addCalendarDays(today, -35);
+      const recent35 = allUpToToday.filter((w) => w.date >= p35Start && w.date <= today);
       const sessionsByEx = new Map<
         string,
-        Array<{ date: string; bestE1rm: number; confidence: number; avgRir: number | null }>
+        {
+          def: NonNullable<ReturnType<typeof exerciseForEntry>>;
+          points: Array<{ date: string; bestE1rm: number; confidence: number; avgRir: number | null }>;
+          repsObserved: number[];
+        }
       >();
       for (const w of recent35) {
         if (DeloadEngine.isDeloadName(w.name)) continue;
@@ -824,8 +883,10 @@ export class SmartCoach {
           let bestConf = 0;
           let rirSum = 0;
           let rirN = 0;
+          const repsList: number[] = [];
           for (const s of e.sets) {
             if (!s.done || s.warmup) continue;
+            repsList.push(s.reps);
             if (s.rir !== null) {
               rirSum += s.rir;
               rirN++;
@@ -837,6 +898,7 @@ export class SmartCoach {
               loadMode: def.recording.loadMode,
               implementCount: def.recording.implementCount,
               currentBodyweightKg: e.bodyMassKg ?? currentBodyweightKg,
+              assistanceKg: s.assistanceKg,
               isWarmup: s.warmup,
               e1rmEligible: def.recording.e1rmEligible,
             });
@@ -846,26 +908,41 @@ export class SmartCoach {
             }
           }
           if (best > 0) {
-            const arr = sessionsByEx.get(e.exerciseId) ?? [];
-            arr.push({
+            const bucket = sessionsByEx.get(e.exerciseId) ?? { def, points: [], repsObserved: [] };
+            bucket.points.push({
               date: w.date,
               bestE1rm: best,
               confidence: bestConf,
               avgRir: rirN > 0 ? rirSum / rirN : null,
             });
-            sessionsByEx.set(e.exerciseId, arr);
+            bucket.repsObserved.push(...repsList);
+            sessionsByEx.set(e.exerciseId, bucket);
           }
         }
       }
       const inv = toProgressionInventory(GymInventoryStore.read());
-      for (const [exId, pts] of sessionsByEx) {
-        const def = exerciseById(exId);
-        if (!def || pts.length < 4) continue;
+      for (const [exId, { def, points: pts, repsObserved }] of sessionsByEx) {
+        if (pts.length < 4) continue;
+        const firstDate = earliestDateByEx.get(exId);
+        const weeksInCurrentVariant = firstDate ? Math.max(1, Math.floor(daysDiff(firstDate, today) / 7)) : 1;
+        let currentRepRange: [number, number] | null = null;
+        for (const r of routines) {
+          const match = r.exercises.find((re) => re.exerciseId === exId);
+          if (match) {
+            currentRepRange = [match.repMin ?? r.repMin, match.repMax ?? r.repMax];
+            break;
+          }
+        }
+        if (!currentRepRange) {
+          const sortedReps = [...repsObserved].sort((a, b) => a - b);
+          const med = sortedReps[Math.floor(sortedReps.length / 2)] ?? 8;
+          currentRepRange = [Math.max(1, med - 2), med + 2];
+        }
         const pDec = ProgressionEngine.detectPlateau({
           sessions: pts,
-          isCoreOrDupFixed: ["squat", "bench", "deadlift-bar", "trap-bar-deadlift", "ohp-bar"].includes(exId),
-          weeksInCurrentVariant: 6,
-          currentRepRange: [6, 10],
+          isCoreOrDupFixed: ["squat", "bench", "deadlift-bar", "trap-bar-deadlift", "ohp-bar", "ohp"].includes(exId),
+          weeksInCurrentVariant,
+          currentRepRange,
           loadMode: def.recording.loadMode,
           implementCount: def.recording.implementCount,
           currentBodyweightKg,

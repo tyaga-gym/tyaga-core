@@ -15,7 +15,8 @@ export class TrainingVolume {
       setKind: kind,
     }).read();
     let total = 0,
-      omittedSets = 0;
+      omittedSets = 0,
+      unknownWeightRuleSets = 0;
     for (const { entry, set, exercise } of sets) {
       const spec = exercise?.recording;
       if (
@@ -24,6 +25,9 @@ export class TrainingVolume {
         !["total_external", "per_implement"].includes(spec.loadMode)
       ) {
         omittedSets++;
+        if (!spec || (spec.type !== "duration" && spec.loadMode === "legacy_unspecified")) {
+          unknownWeightRuleSets++;
+        }
         continue;
       }
       total += this.setLoadVolume(entry, set);
@@ -31,6 +35,7 @@ export class TrainingVolume {
     return {
       total,
       omittedSets,
+      unknownWeightRuleSets,
       invalidSets: diagnostics.invalidSets,
       duplicateSets: diagnostics.duplicateSets,
       invalidDates: diagnostics.invalidDates,
@@ -49,9 +54,12 @@ export class TrainingVolume {
   }
   static e1rm(set: SetEntry, entry: WorkoutExercise) {
     const spec = exerciseForEntry(entry)?.recording;
+    const rom = set.execution?.rom ?? entry.execution?.rom;
     if (
       !spec?.e1rmEligible ||
       spec.type === "duration" ||
+      rom === "shortened_partial" ||
+      rom === "lengthened_partial" ||
       !AnalyticsFacts.validSet(set, entry) ||
       !set.done ||
       set.warmup ||

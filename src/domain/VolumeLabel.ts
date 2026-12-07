@@ -1,4 +1,5 @@
 import { fmt } from "../lib/model";
+import { quantity } from "../lib/quantity";
 
 /**
  * How a tonnage figure is shown. A session with no countable free-weight work
@@ -20,12 +21,13 @@ export class VolumeLabel {
       ? "Вес записан без правила: из файла не ясно, считать ли гриф. Подходы на тренажёре и с весом тела в тоннаж не входят."
       : "Нет подходов со свободным весом";
   }
-  /** Подпись под цифрой подходов в «Прогресс → Обзор»: прямо называет, что именно не посчитано. */
-  static overview(kg: number, omittedSets: number) {
-    if (kg > 0) return `${this.short(kg)} свободных весов`;
-    return omittedSets > 0
-      ? `Тоннаж: ${this.NONE} · ${omittedSets} подх. без правила веса`
-      : `Тоннаж: ${this.NONE} · нет подходов со свободным весом`;
+  /** Machine work is excluded by design; only unclassified sets have an unknown rule. */
+  static overviewCaption(kg: number, unknownSets: number) {
+    const unknown = unknownSets > 0
+      ? quantity(unknownSets, "подход", "подхода", "подходов") + " без правила веса"
+      : "";
+    if (kg > 0) return unknown ? "Свободные веса · " + unknown : "Свободные веса";
+    return unknown || "Нет учтённых подходов со свободным весом";
   }
   /** A short visible caption for rows, empty when a number is shown. */
   static caption(kg: number, omittedSets: number) {

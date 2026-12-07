@@ -221,11 +221,14 @@ export class BiomechanicalMuscleAgent {
     if (typeof fetch === "undefined") {
       return this.resolveOffline(req);
     }
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 15_000) : null;
     try {
       const res = await fetch("/api/v4/biomechanics/resolve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(req),
+        ...(ctrl ? { signal: ctrl.signal } : {}),
       });
       if (!res.ok) return this.resolveOffline(req);
       const data = (await res.json()) as AgentResolveResponse;
@@ -233,6 +236,8 @@ export class BiomechanicalMuscleAgent {
       return data;
     } catch {
       return this.resolveOffline(req);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
     }
   }
 

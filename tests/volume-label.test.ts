@@ -29,8 +29,18 @@ test("literal unknown-load import remains unknown in progress overview and has a
   const overview = ProgressOverview.calculate([workout], 28, "UTC", new Date("2026-11-11T12:00:00Z"));
   assert.equal(overview.volumeKg, 0);
   assert.equal(overview.volumeOmitted, 1);
+  assert.equal(overview.volumeUnknown, 1);
   assert.equal(VolumeLabel.short(overview.volumeKg), "—");
   assert.match(VolumeLabel.reason(overview.volumeOmitted), /без правила/);
+});
+test("a machine with a known weight rule is out of free-weight tonnage, not unknown", () => {
+  const workout = makeWorkout(["legpress"], [], "UTC");
+  workout.date = "2026-11-10";
+  workout.exercises[0].sets[0].done = true;
+  const report = ProgressOverview.calculate([workout], 28, "UTC", new Date("2026-11-11T12:00:00Z"));
+  assert.equal(report.volumeKg, 0);
+  assert.equal(report.volumeOmitted, 1);
+  assert.equal(report.volumeUnknown, 0);
 });
 test("a small or real tonnage keeps a unit and does not round to 0 т", () => {
   assert.equal(VolumeLabel.short(480).replace(/\s/g, " "), "0,5 т");
@@ -44,9 +54,9 @@ test("the reason distinguishes omitted sets from an empty week", () => {
   assert.equal(VolumeLabel.caption(500, 3), "");
   assert.equal(VolumeLabel.caption(0, 0), "");
 });
-test("Обзор называет причину прямо, без склейки «— Тоннаж не считается…»", () => {
-  assert.equal(VolumeLabel.overview(0, 7), "Тоннаж: — · 7 подх. без правила веса");
-  assert.equal(VolumeLabel.overview(0, 0), "Тоннаж: — · нет подходов со свободным весом");
-  assert.match(VolumeLabel.overview(12400, 0).replace(/\s/g, " "), /^12,4 т свободных весов$/);
-  assert.doesNotMatch(VolumeLabel.overview(0, 7), /тренажёре или с весом тела/);
+test("the Progress volume caption exposes unknown rules even when some weight was counted", () => {
+  assert.equal(VolumeLabel.overviewCaption(0, 7), "7 подходов без правила веса");
+  assert.equal(VolumeLabel.overviewCaption(0, 0), "Нет учтённых подходов со свободным весом");
+  assert.equal(VolumeLabel.overviewCaption(12400, 0), "Свободные веса");
+  assert.equal(VolumeLabel.overviewCaption(12400, 2), "Свободные веса · 2 подхода без правила веса");
 });

@@ -18,6 +18,7 @@ import {
 
 export interface ExercisePR {
   unit: string;
+  lowerIsBetter: boolean;
   category: string[];
   context?: string;
   exerciseId: string;
@@ -88,8 +89,12 @@ export interface BalanceRatios {
 export class PersonalRecordsCalculator {
   constructor(private workouts: Workout[], private now = new Date()) {}
 
-  private eligible(timeZone?: string) {
-    return new AnalyticsFacts(this.workouts, { now: this.now, timeZone }).workouts();
+  private eligible(timeZone?: string, maxRir?: number) {
+    return new AnalyticsFacts(this.workouts, {
+      now: this.now,
+      timeZone,
+      ...(maxRir !== undefined ? { maxRir } : {}),
+    }).workouts();
   }
 
   private dateWeek(date: string) {
@@ -104,7 +109,9 @@ export class PersonalRecordsCalculator {
       for (const we of w.exercises.flatMap((e) => ExecutionIdentity.split(e))) {
         const key = progressKey(we);
         const name = entryName(we);
-        const spec = exerciseForEntry(we)?.recording;
+        const ex = exerciseForEntry(we);
+        const spec = ex?.recording;
+        const metric = ProgressSeries.metric(we);
         const workingSets = we.sets.filter((s) => s.done && !s.warmup);
 
         if (!workingSets.length) continue;
@@ -116,8 +123,9 @@ export class PersonalRecordsCalculator {
               [ExecutionIdentity.describe(we), ImportOrigin.label(we)]
                 .filter(Boolean)
                 .join(" · ") || undefined,
-            unit: ProgressSeries.metric(we).unit,
-            category: exerciseForEntry(we)?.primary ?? [],
+            unit: metric.unit,
+            lowerIsBetter: metric.lowerIsBetter,
+            category: ex?.primary.length ? [...ex.primary] : [...(ex?.custom?.declaredZones ?? [])],
             exerciseId: we.exerciseId,
             name,
             key,
@@ -158,16 +166,17 @@ export class PersonalRecordsCalculator {
           pr.totalReps += reps;
 
           const load = ProgressSeries.value(we, s);
-          const setVolume = volumeSummary([
-            { ...w, exercises: [{ ...we, sets: [s] }] },
-          ], "working", { now: this.now, timeZone }).total;
+          const setVolume =
+            spec && spec.type !== "duration" && (spec.loadMode === "total_external" || spec.loadMode === "per_implement")
+              ? TrainingVolume.setLoadVolume(we, s)
+              : 0;
           pr.totalVolume += setVolume;
           if (pr.machineVolume !== undefined) pr.machineVolume += TrainingVolume.setLoadVolume(we, s);
 
           // Max weight PR
           if (
             pr.totalSets === 1 ||
-            (ProgressSeries.metric(we).lowerIsBetter
+            (metric.lowerIsBetter
               ? load < pr.bestWeight.weight
               : load > pr.bestWeight.weight) ||
             (load === pr.bestWeight.weight && reps > pr.bestWeight.reps)
@@ -194,9 +203,10 @@ export class PersonalRecordsCalculator {
           // Estimated 1RM
           const e1rm = estimatedOneRepMax(s, we);
           if (e1rm !== null) {
-            if (!pr.bestE1rm || e1rm > pr.bestE1rm.e1rm) {
+            const rounded = Math.round(e1rm * 10) / 10;
+            if (!pr.bestE1rm || rounded > pr.bestE1rm.e1rm) {
               pr.bestE1rm = {
-                e1rm: Math.round(e1rm * 10) / 10,
+                e1rm: rounded,
                 weight: s.weight,
                 reps: s.reps,
                 date: w.date,
@@ -334,13 +344,13 @@ export class PersonalRecordsCalculator {
   }
 
   /** Calculates Push vs Pull and Upper vs Lower muscle balance ratios. */
-  calculateRatios(timeZone?: string): BalanceRatios {
+  calculateRatios(timeZone?: string, options?: { maxRir?: number }): BalanceRatios {
     let pushSets = 0;
     let pullSets = 0;
     let upperSets = 0;
     let lowerSets = 0;
 
-    for (const w of this.eligible(timeZone)) {
+    for (const w of this.eligible(timeZone, options?.maxRir)) {
       for (const we of w.exercises) {
         const ex = exerciseForEntry(we);
         if (!ex) continue;
@@ -349,6 +359,7 @@ export class PersonalRecordsCalculator {
 
         const primaryAnat = ex.muscles.filter((m) => m.role === "primary").map((m) => m.muscleId);
         const hasAnat = primaryAnat.length > 0;
+        const primaryZones = ex.primary.length ? ex.primary : (ex.custom?.declaredZones ?? []);
 
         // Верх тела: жимовые и тяговые мышцы. Разгибатели спины (erector-spinae — становая/гиперэкстензия)
         // и мышцы кора не искажают соотношение жимов/тяг и верх/низ.
@@ -363,7 +374,7 @@ export class PersonalRecordsCalculator {
                 "deltoid-anterior",
               ].includes(id),
             )
-          : ex.primary.some((p) => ["chest", "triceps"].includes(p));
+          : primaryZones.some((p) => ["chest", "triceps"].includes(p));
 
         const isPull = hasAnat
           ? primaryAnat.some((id) =>
@@ -380,7 +391,7 @@ export class PersonalRecordsCalculator {
                 "brachioradialis",
               ].includes(id),
             )
-          : ex.primary.some((p) => ["back", "biceps"].includes(p));
+          : primaryZones.some((p) => ["back", "biceps"].includes(p));
 
         const isUpper = hasAnat
           ? isPush ||
@@ -388,7 +399,7 @@ export class PersonalRecordsCalculator {
             primaryAnat.some((id) =>
               ["deltoid-middle", "infraspinatus", "teres-minor", "supraspinatus", "serratus-anterior"].includes(id),
             )
-          : ex.primary.some((p) =>
+          : primaryZones.some((p) =>
               ["chest", "back", "shoulders", "biceps", "triceps"].includes(p),
             );
         const isLower = hasAnat
@@ -408,7 +419,7 @@ export class PersonalRecordsCalculator {
                 "tibialis-anterior",
               ].includes(id),
             )
-          : ex.primary.some((p) =>
+          : primaryZones.some((p) =>
               ["quads", "hamstrings", "glutes", "calves"].includes(p),
             );
 

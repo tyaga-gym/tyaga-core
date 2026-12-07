@@ -2,7 +2,7 @@ import { addCalendarDays } from "../lib/calendar";
 import type { Routine, Workout } from "../lib/types";
 import { DELOAD_PRESETS, DeloadEngine, type DeloadMode } from "./DeloadEngine";
 
-type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type Store = Pick<Storage, "getItem" | "setItem"> & { removeItem?: (key: string) => void };
 export type DeloadPlanRecord = {
   mode: DeloadMode;
   /** Первый день разгрузки и последний (включительно): неделя с момента нажатия. */
@@ -44,7 +44,8 @@ export class DeloadPlan {
       const record = raw ? (JSON.parse(raw) as DeloadPlanRecord) : null;
       if (!record || !(record.mode in DELOAD_PRESETS) || typeof record.until !== "string") return null;
       if (record.until < today) {
-        store?.removeItem(DeloadPlan.key(this.accountId));
+        if (store?.removeItem) store.removeItem(DeloadPlan.key(this.accountId));
+        else store?.setItem(DeloadPlan.key(this.accountId), "null");
         return null;
       }
       return { ...record, programs: Array.isArray(record.programs) ? record.programs : [] };
@@ -66,6 +67,9 @@ export class DeloadPlan {
       const store = this.store();
       if (!store) throw new Error("storage unavailable");
       store.setItem(DeloadPlan.key(this.accountId), JSON.stringify(record));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("tyaga:deload-change"));
+      }
     } catch {
       return { applied: false, message: "Не удалось сохранить разгрузку на устройстве: хранилище недоступно." };
     }
@@ -73,7 +77,30 @@ export class DeloadPlan {
   }
 
   cancel() {
-    try { this.store()?.removeItem(DeloadPlan.key(this.accountId)); } catch { /* хранилище недоступно */ }
+    try {
+      const store = this.store();
+      if (store?.removeItem) store.removeItem(DeloadPlan.key(this.accountId));
+      else store?.setItem(DeloadPlan.key(this.accountId), "null");
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("tyaga:deload-change"));
+      }
+    } catch { /* хранилище недоступно */ }
+  }
+
+  writeRecord(record: DeloadPlanRecord | null): void {
+    try {
+      const store = this.store();
+      if (!store) return;
+      if (!record) {
+        if (store.removeItem) store.removeItem(DeloadPlan.key(this.accountId));
+        else store.setItem(DeloadPlan.key(this.accountId), "null");
+      } else {
+        store.setItem(DeloadPlan.key(this.accountId), JSON.stringify(record));
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("tyaga:deload-change"));
+      }
+    } catch { /* хранилище недоступно */ }
   }
 
   /** Рабочие подходы программ до и после разгрузки по тому же правилу, что и `DeloadEngine` (округление на каждое упражнение, минимум 1). */

@@ -364,9 +364,13 @@ export class SupplementsStore {
     return stack.filter((item) => this.isScheduledOn(item, date));
   }
 
-  static load(accountId: string): SupplementsState {
+  static load(
+    accountId: string,
+    storage: Pick<Storage, "getItem"> | null = typeof localStorage === "undefined" ? null : localStorage,
+  ): SupplementsState {
+    if (!storage) return this.empty();
     try {
-      const raw = localStorage.getItem(this.key(accountId));
+      const raw = storage.getItem(this.key(accountId));
       if (!raw) return this.empty();
       const parsed = JSON.parse(raw) as Partial<SupplementsState>;
       if (!parsed || !Array.isArray(parsed.stack)) return this.empty();
@@ -403,17 +407,25 @@ export class SupplementsStore {
     }
   }
 
-  static save(accountId: string, state: SupplementsState): boolean {
+  static save(
+    accountId: string,
+    state: SupplementsState,
+    storage: Pick<Storage, "setItem"> | null = typeof localStorage === "undefined" ? null : localStorage,
+  ): boolean {
+    if (!storage) return false;
     try {
       const dates = Object.keys(state.logs).sort().slice(-120);
       const trimmed: Record<string, string[]> = {};
       for (const d of dates) {
         if (state.logs[d]?.length) trimmed[d] = state.logs[d];
       }
-      localStorage.setItem(
+      storage.setItem(
         this.key(accountId),
         JSON.stringify({ version: 1, stack: state.stack, logs: trimmed }),
       );
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("tyaga:supplements-change"));
+      }
       return true;
     } catch {
       return false;

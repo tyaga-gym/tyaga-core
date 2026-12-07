@@ -116,35 +116,6 @@ export interface DeloadS5PainSignal {
   readonly corePainRepeated: boolean;
 }
 
-export type ReturnToLiftPhase =
-  | "acute_swap"
-  | "test_reload_70"
-  | "ramp_80"
-  | "ramp_90"
-  | "cleared";
-
-export interface ReturnToLiftState {
-  readonly exerciseId: string;
-  readonly zone: JointZone;
-  readonly phase: ReturnToLiftPhase;
-  readonly loadPct: 0.0 | 0.7 | 0.8 | 0.9 | 1.0;
-  readonly daysSymptomFree: number;
-  readonly consecutiveRelapses: number;
-}
-
-export type ReturnToLiftDecision =
-  | "hold_acute"
-  | "advance_to_test"
-  | "progress"
-  | "hold_repeat_step"
-  | "regress_one_step"
-  | "reset_acute_14d";
-
-export interface ReturnToLiftTransition {
-  readonly nextState: ReturnToLiftState;
-  readonly decision: ReturnToLiftDecision;
-}
-
 export const STANDARD_GYM_INVENTORY_ADAPTER: GymInventoryAdapter = {
   roundWeight(rawKg: number, loadMode: LoadModeV3): number {
     if (!Number.isFinite(rawKg) || rawKg <= 0) return 0;
@@ -182,14 +153,6 @@ const WARMUP_BY_ZONE: Partial<Record<JointZone, OptionalWarmupProtocolId>> = {
   knee_patellar: "iso_patellar_5x45",
   elbow: "subthreshold_elbow_iso",
   shoulder_anterior: "scapular_er_iso",
-};
-
-const RTL_PHASE_LOAD: Readonly<Record<ReturnToLiftPhase, 0.0 | 0.7 | 0.8 | 0.9 | 1.0>> = {
-  acute_swap: 0.0,
-  test_reload_70: 0.7,
-  ramp_80: 0.8,
-  ramp_90: 0.9,
-  cleared: 1.0,
 };
 
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
@@ -494,123 +457,6 @@ export class JointGuardEngine {
     return {
       painFlagsCount: activeZones.size,
       corePainRepeated,
-    };
-  }
-
-  /** 5-фазный конечный автомат возврата к базовому упражнению (Return-to-Lift FSM). */
-  stepReturnToLift(
-    state: ReturnToLiftState,
-    morningPainNrs: number,
-    painIncreasing: boolean,
-    daysSymptomFreeDelta = 1,
-  ): ReturnToLiftTransition {
-    const nrs = Math.max(0, Math.min(10, Math.round(morningPainNrs)));
-
-    if (state.phase === "acute_swap") {
-      if (nrs === 0 && !painIncreasing) {
-        const nextDays = state.daysSymptomFree + Math.max(0, daysSymptomFreeDelta);
-        if (nextDays >= 7) {
-          return {
-            decision: "advance_to_test",
-            nextState: {
-              ...state,
-              phase: "test_reload_70",
-              loadPct: RTL_PHASE_LOAD.test_reload_70,
-              daysSymptomFree: nextDays,
-              consecutiveRelapses: 0,
-            },
-          };
-        }
-        return {
-          decision: "hold_acute",
-          nextState: {
-            ...state,
-            daysSymptomFree: nextDays,
-          },
-        };
-      }
-      return {
-        decision: "hold_acute",
-        nextState: {
-          ...state,
-          daysSymptomFree: nrs > 0 ? Math.min(0, state.daysSymptomFree) : state.daysSymptomFree,
-        },
-      };
-    }
-
-    if (state.phase === "cleared") {
-      if (nrs >= 7) {
-        return {
-          decision: "reset_acute_14d",
-          nextState: {
-            ...state,
-            phase: "acute_swap",
-            loadPct: 0.0,
-            daysSymptomFree: -7,
-            consecutiveRelapses: state.consecutiveRelapses + 1,
-          },
-        };
-      }
-      return { decision: "hold_repeat_step", nextState: state };
-    }
-
-    // Активные фазы: test_reload_70, ramp_80, ramp_90
-    if (nrs <= 2 && !painIncreasing) {
-      const nextPhase: ReturnToLiftPhase =
-        state.phase === "test_reload_70"
-          ? "ramp_80"
-          : state.phase === "ramp_80"
-            ? "ramp_90"
-            : "cleared";
-      return {
-        decision: "progress",
-        nextState: {
-          ...state,
-          phase: nextPhase,
-          loadPct: RTL_PHASE_LOAD[nextPhase],
-          consecutiveRelapses: 0,
-        },
-      };
-    }
-
-    if (nrs === 3 && !painIncreasing) {
-      return {
-        decision: "hold_repeat_step",
-        nextState: { ...state },
-      };
-    }
-
-    // Рецидив: nrs >= 4 ИЛИ painIncreasing
-    const nextRelapses = state.consecutiveRelapses + 1;
-    if (nextRelapses >= 2 || nrs >= 7) {
-      return {
-        decision: "reset_acute_14d",
-        nextState: {
-          ...state,
-          phase: "acute_swap",
-          loadPct: 0.0,
-          daysSymptomFree: -7,
-          consecutiveRelapses: nextRelapses,
-        },
-      };
-    }
-
-    const prevPhase: ReturnToLiftPhase =
-      state.phase === "ramp_90"
-        ? "ramp_80"
-        : state.phase === "ramp_80"
-          ? "test_reload_70"
-          : "acute_swap";
-
-    return {
-      decision: "regress_one_step",
-      nextState: {
-        ...state,
-        phase: prevPhase,
-        loadPct: RTL_PHASE_LOAD[prevPhase],
-        daysSymptomFree: 0,
-        consecutiveRelapses: nextRelapses,
-      },
     };
   }
 

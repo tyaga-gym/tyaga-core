@@ -44,10 +44,44 @@ function normalizeMinPlate(v: unknown): GymMinPlate {
 
 /** Локальные настройки инвентаря зала: стандартный вес грифа и минимальный блин. */
 export class GymInventoryStore {
-  static read(storage: StorageLike | null = defaultStorage()): GymInventory {
+  private static activeAccountId: string | null = null;
+
+  static setActiveAccount(accountId: string | null): void {
+    this.activeAccountId = accountId?.trim() || null;
+  }
+
+  private static storageKey(accountId?: string | null): string {
+    const scope = accountId === undefined ? this.activeAccountId : accountId?.trim() || null;
+    return scope ? `${STORAGE_KEY}:${scope}` : STORAGE_KEY;
+  }
+
+  private static resolveArgs(
+    accountOrStorage?: string | StorageLike | null,
+    maybeStorage?: StorageLike | null,
+  ): { accountId?: string | null; storage: StorageLike | null } {
+    if (typeof accountOrStorage === "string") {
+      return {
+        accountId: accountOrStorage,
+        storage: maybeStorage !== undefined ? maybeStorage : defaultStorage(),
+      };
+    }
+    return {
+      accountId: undefined,
+      storage: accountOrStorage !== undefined ? accountOrStorage : defaultStorage(),
+    };
+  }
+
+  static read(
+    accountOrStorage?: string | StorageLike | null,
+    maybeStorage?: StorageLike | null,
+  ): GymInventory {
+    const { accountId, storage } = this.resolveArgs(accountOrStorage, maybeStorage);
     if (!storage) return { ...DEFAULT_GYM_INVENTORY };
     try {
-      const raw = storage.getItem(STORAGE_KEY);
+      const scopedKey = this.storageKey(accountId);
+      const raw =
+        storage.getItem(scopedKey) ??
+        (scopedKey !== STORAGE_KEY ? storage.getItem(STORAGE_KEY) : null);
       if (!raw) return { ...DEFAULT_GYM_INVENTORY };
       const parsed = JSON.parse(raw) as Partial<GymInventory>;
       return {
@@ -59,13 +93,21 @@ export class GymInventoryStore {
     }
   }
 
-  static save(next: GymInventory, storage: StorageLike | null = defaultStorage()): GymInventory {
+  static save(
+    next: GymInventory,
+    accountOrStorage?: string | StorageLike | null,
+    maybeStorage?: StorageLike | null,
+  ): GymInventory {
+    const { accountId, storage } = this.resolveArgs(accountOrStorage, maybeStorage);
     const clean: GymInventory = {
       barWeightKg: normalizeBar(next.barWeightKg),
       minPlateKg: normalizeMinPlate(next.minPlateKg),
     };
     try {
-      storage?.setItem(STORAGE_KEY, JSON.stringify(clean));
+      storage?.setItem(this.storageKey(accountId), JSON.stringify(clean));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("tyaga:gym-inventory-change"));
+      }
     } catch {
       // Ignore storage quota / private mode failures
     }

@@ -9,7 +9,6 @@ import {
   JointGuardEngine,
   STANDARD_GYM_INVENTORY_ADAPTER,
   type JointPainLog,
-  type ReturnToLiftState,
 } from "../src/domain/JointGuardEngine";
 import {
   HypertrophyAuditEngine,
@@ -134,41 +133,6 @@ test("TC5: DeloadEngine v2 S5_pain contract applies 14-day window and 24-hour ep
 
   const signal = guard.evaluateDeloadS5(logs, NOW);
   assert.deepEqual(signal, { painFlagsCount: 2, corePainRepeated: true });
-});
-
-test("TC6: Return-to-Lift 5-phase FSM handles progression, amber hysteresis, 1st relapse, and 14-day reset on 2nd relapse", () => {
-  const start: ReturnToLiftState = {
-    exerciseId: "squat",
-    zone: "knee_patellar",
-    phase: "acute_swap",
-    loadPct: 0.0,
-    daysSymptomFree: 5,
-    consecutiveRelapses: 0,
-  };
-
-  const s1 = guard.stepReturnToLift(start, 0, false, 2);
-  assert.equal(s1.decision, "advance_to_test");
-  assert.equal(s1.nextState.phase, "test_reload_70");
-  assert.equal(s1.nextState.loadPct, 0.7);
-
-  const s2 = guard.stepReturnToLift(s1.nextState, 2, false);
-  assert.equal(s2.decision, "progress");
-  assert.equal(s2.nextState.phase, "ramp_80");
-  assert.equal(s2.nextState.loadPct, 0.8);
-
-  const s3 = guard.stepReturnToLift(s2.nextState, 3, false);
-  assert.equal(s3.decision, "hold_repeat_step");
-  assert.equal(s3.nextState.phase, "ramp_80");
-
-  const s4 = guard.stepReturnToLift(s3.nextState, 4, true);
-  assert.equal(s4.decision, "regress_one_step");
-  assert.equal(s4.nextState.phase, "test_reload_70");
-  assert.equal(s4.nextState.consecutiveRelapses, 1);
-
-  const s5 = guard.stepReturnToLift(s4.nextState, 4, true);
-  assert.equal(s5.decision, "reset_acute_14d");
-  assert.equal(s5.nextState.phase, "acute_swap");
-  assert.equal(s5.nextState.daysSymptomFree, -7);
 });
 
 test("TC7: Red flag isAcuteNightOrRadiating overrides severity=2 to effective severity=3 and triggers medical banner", () => {

@@ -300,7 +300,7 @@ export function demoWorkouts(now = new Date(), timeZone?: string): Workout[] {
             ? { equipmentNote: "Демонстрационный тренажёр" }
             : {}),
           sets: Array.from({ length: 3 + (j === 0 ? 1 : 0) }, (_, k) => ({
-            id: `s-${k}`,
+            id: `s-${j}-${k}`,
             weight: weights[j],
             reps: 10 - (k % 2) * 2,
             rir: 2,

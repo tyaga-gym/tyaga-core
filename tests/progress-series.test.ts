@@ -93,6 +93,48 @@ test("assisted movement chooses less assistance and bodyweight movement reports 
   }
 });
 
+test("strength summary keeps repetitions and assistance separate from external load", () => {
+  const now = new Date("2026-11-10T12:00:00Z");
+  for (const [mode, kind, before, after, unit, delta] of [
+    ["bodyweight", "reps", 5, 8, "повт.", 3],
+    ["assisted_bodyweight", "assistance", 40, 20, "кг", -20],
+  ] as const) {
+    const exercise = EXERCISES.find((e) => e.recording.loadMode === mode && e.recording.type !== "duration")!;
+    const workouts = [before, after].map((value, index) => {
+      const session = makeWorkout([exercise.id], [], "UTC");
+      session.date = index === 0 ? "2026-11-08" : "2026-11-10";
+      session.exercises[0].sets = [{
+        id: "work", weight: 0, reps: mode === "bodyweight" ? value : 5,
+        assistanceKg: mode === "assisted_bodyweight" ? value : undefined,
+        rir: 2, done: true, warmup: false,
+      }];
+      return session;
+    });
+    const entry = workouts[0].exercises[0];
+    const points = ProgressSeries.strength(workouts, progressKey(entry), { now, timeZone: "UTC" });
+    const summary = ProgressSeries.summary(entry, points);
+    assert.equal(summary.kind, kind);
+    assert.equal(summary.unit, unit);
+    assert.equal(summary.best, after);
+    assert.equal(summary.change, delta);
+    assert.equal(summary.e1rmEligible, false);
+    assert.equal(summary.lastSessionE1rm, null);
+  }
+});
+
+test("single-session summary uses the best 1RM estimate from that session, not the last set", () => {
+  const workout = makeWorkout(["bench"], [], "UTC");
+  const entry = workout.exercises[0];
+  entry.sets = [
+    { id: "top", weight: 100, reps: 1, rir: 0, done: true, warmup: false },
+    { id: "last", weight: 60, reps: 5, rir: 2, done: true, warmup: false },
+  ];
+  const points = ProgressSeries.strength([workout], progressKey(entry), { timeZone: "UTC" });
+  const summary = ProgressSeries.summary(entry, points);
+  assert.equal(summary.lastSessionE1rm, 100);
+  assert.equal(summary.change, null);
+});
+
 test("no previous volume is not reported as a 100 percent gain", () => {
   const w = makeWorkout(["bench"], [], "UTC");
   w.exercises[0].sets[0].done = true;

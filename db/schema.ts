@@ -2,6 +2,7 @@ import {
   sqliteTable,
   text,
   integer,
+  real,
   index,
   primaryKey,
   uniqueIndex,
@@ -319,3 +320,209 @@ export const machineInstances = sqliteTable(
     index("idx_machines_owner").on(t.ownerId, t.active),
   ],
 );
+
+// Migration 0014: Biomechanical Agent v4
+export const exerciseCanonicalCache = sqliteTable(
+  "exercise_canonical_cache",
+  {
+    canonicalSlug: text("canonical_slug").primaryKey(),
+    displayNameRu: text("display_name_ru").notNull(),
+    displayNameEn: text("display_name_en").notNull(),
+    inputHash: text("input_hash").notNull().unique(),
+    descriptorJson: text("descriptor_json").notNull(),
+    solvedJson: text("solved_json").notNull(),
+    solverVersion: text("solver_version").notNull().default("4.0.0"),
+    source: text("source", { enum: ["seed_v3", "llm_v4", "vlm_v4", "hitl_promoted"] }).notNull(),
+    modelUsed: text("model_used"),
+    confidence: real("confidence").notNull(),
+    verificationState: text("verification_state", { enum: ["valid", "auto_corrected"] }).notNull(),
+    status: text("status", { enum: ["pending_review", "active", "canonical", "deprecated"] })
+      .notNull()
+      .default("active"),
+    hitCount: integer("hit_count").notNull().default(1),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    index("idx_ecc_status_hits").on(t.status, t.hitCount),
+    index("idx_ecc_solver_ver").on(t.solverVersion),
+  ],
+);
+
+export const exerciseAliases = sqliteTable(
+  "exercise_aliases",
+  {
+    aliasNormalized: text("alias_normalized").primaryKey(),
+    canonicalSlug: text("canonical_slug")
+      .notNull()
+      .references(() => exerciseCanonicalCache.canonicalSlug, { onDelete: "cascade" }),
+    locale: text("locale", { enum: ["ru", "en", "mixed"] }).notNull(),
+    brandHint: text("brand_hint"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("idx_aliases_slug").on(t.canonicalSlug)],
+);
+
+export const exerciseUserOverrides = sqliteTable(
+  "exercise_user_overrides",
+  {
+    userId: text("user_id").notNull(),
+    canonicalSlug: text("canonical_slug")
+      .notNull()
+      .references(() => exerciseCanonicalCache.canonicalSlug, { onDelete: "cascade" }),
+    executionJson: text("execution_json"),
+    descriptorPatch: text("descriptor_patch"),
+    manualMuscleJson: text("manual_muscle_json"),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.canonicalSlug] })],
+);
+
+export const exerciseHitlQueue = sqliteTable(
+  "exercise_hitl_queue",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    canonicalSlug: text("canonical_slug")
+      .notNull()
+      .references(() => exerciseCanonicalCache.canonicalSlug, { onDelete: "cascade" }),
+    reason: text("reason", {
+      enum: ["user_consensus", "verifier_auto_correct", "low_confidence", "vlm_new_machine"],
+    }).notNull(),
+    proposedDescJson: text("proposed_desc_json").notNull(),
+    consensusCount: integer("consensus_count").notNull().default(1),
+    status: text("status", { enum: ["open", "ready_for_review", "approved", "rejected"] })
+      .notNull()
+      .default("open"),
+    reviewerId: text("reviewer_id"),
+    reviewedAt: integer("reviewed_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [index("idx_hitl_status_consensus").on(t.status, t.consensusCount)],
+);
+
+export const agentTelemetryLogs = sqliteTable(
+  "agent_telemetry_logs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    requestId: text("request_id").notNull().unique(),
+    userId: text("user_id").notNull(),
+    source: text("source").notNull(),
+    modelUsed: text("model_used"),
+    inputTokens: integer("input_tokens").default(0),
+    cachedTokens: integer("cached_tokens").default(0),
+    outputTokens: integer("output_tokens").default(0),
+    latencyMs: integer("latency_ms").notNull(),
+    verifierStatus: text("verifier_status").notNull(),
+    violationsJson: text("violations_json"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("idx_telemetry_created").on(t.createdAt)],
+);
+
+// Migration 0015 & 0016: Nutrition v5 (without dropped bodyweight_logs) and UserPreferences
+export const nutritionProfiles = sqliteTable("nutrition_profiles", {
+  userId: text("user_id").primaryKey(),
+  sex: text("sex", { enum: ["male", "female"] }).notNull(),
+  ageYears: integer("age_years").notNull(),
+  heightCm: real("height_cm").notNull(),
+  baselineWeightKg: real("baseline_weight_kg").notNull(),
+  bodyFatPct: real("body_fat_pct"),
+  ffmFormula: text("ffm_formula", { enum: ["janmahasatian", "boer"] })
+    .notNull()
+    .default("janmahasatian"),
+  neatLevel: text("neat_level", {
+    enum: ["sedentary", "light", "moderate", "active", "very_active"],
+  })
+    .notNull()
+    .default("moderate"),
+  weeklyTrainingSessions: real("weekly_training_sessions").notNull().default(5.25),
+  trainingLevel: text("training_level", { enum: ["novice", "intermediate", "advanced"] })
+    .notNull()
+    .default("intermediate"),
+  longLevers: integer("long_levers").notNull().default(0),
+  goalMode: text("goal_mode", { enum: ["lean_bulk", "recomp", "maintenance", "mini_cut", "cut"] })
+    .notNull()
+    .default("maintenance"),
+  phaseStartedDate: text("phase_started_date").notNull(),
+  creatineStartDate: text("creatine_start_date"),
+  carbCyclingEnabled: integer("carb_cycling_enabled").notNull().default(1),
+  currentTargetKcal: real("current_target_kcal"),
+  lastEnergyStatus: text("last_energy_status", {
+    enum: ["deficit", "maintenance", "optimal_surplus", "high_surplus", "unknown"],
+  })
+    .notNull()
+    .default("unknown"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const dailyNutritionLogs = sqliteTable(
+  "daily_nutrition_logs",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => nutritionProfiles.userId, { onDelete: "cascade" }),
+    logDate: text("log_date").notNull(),
+    caloriesKcal: real("calories_kcal").notNull(),
+    proteinG: real("protein_g"),
+    fatG: real("fat_g"),
+    carbsG: real("carbs_g"),
+    dayType: text("day_type", { enum: ["legs", "push", "pull", "rest", "deload"] })
+      .notNull()
+      .default("push"),
+    partialLog: integer("partial_log").notNull().default(0),
+    notes: text("notes"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("idx_daily_nutrition_logs_user_date_unique").on(t.userId, t.logDate),
+    index("idx_daily_nutrition_logs_user_date").on(t.userId, t.logDate),
+  ],
+);
+
+export const nutritionCheckins = sqliteTable(
+  "nutrition_checkins",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => nutritionProfiles.userId, { onDelete: "cascade" }),
+    checkinDate: text("checkin_date").notNull(),
+    engineMode: text("engine_mode", { enum: ["pro", "lite"] }).notNull(),
+    tdeeStatus: text("tdee_status").notNull(),
+    goalMode: text("goal_mode", { enum: ["lean_bulk", "recomp", "maintenance", "mini_cut", "cut"] }).notNull(),
+    priorTdeeKcal: real("prior_tdee_kcal").notNull(),
+    adaptiveTdeeKcal: real("adaptive_tdee_kcal").notNull(),
+    uncertaintySdKcal: real("uncertainty_sd_kcal"),
+    confidence: real("confidence").notNull(),
+    trendWeightKg: real("trend_weight_kg").notNull(),
+    ratePctPerWeek: real("rate_pct_per_week").notNull(),
+    nextTargetKcal: real("next_target_kcal"),
+    kcalDeltaHint: real("kcal_delta_hint"),
+    safetyFloorKcal: real("safety_floor_kcal").notNull(),
+    safetyFloorHit: integer("safety_floor_hit").notNull().default(0),
+    achievedEaKcalKgFfm: real("achieved_ea_kcal_kg_ffm"),
+    neatPlateauDetected: integer("neat_plateau_detected").notNull().default(0),
+    dietBreakRecommended: integer("diet_break_recommended").notNull().default(0),
+    dietBreakReason: text("diet_break_reason"),
+    energyStatus: text("energy_status", {
+      enum: ["deficit", "maintenance", "optimal_surplus", "high_surplus", "unknown"],
+    }).notNull(),
+    capacityMultiplier: real("capacity_multiplier").notNull(),
+    adjustmentReason: text("adjustment_reason").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("idx_nutrition_checkins_user_date_unique").on(t.userId, t.checkinDate),
+    index("idx_nutrition_checkins_user_date").on(t.userId, t.checkinDate),
+  ],
+);
+
+export const userPreferences = sqliteTable("user_preferences", {
+  userId: text("user_id").primaryKey(),
+  payload: text("payload").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
