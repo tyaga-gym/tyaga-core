@@ -403,6 +403,42 @@ export class LaidDupPlan {
     return !!p?.deloadWeeks?.includes(idx);
   }
 
+  /** Плавающий режим недель (только по явному выбору в v1/v3; в v2 всегда календарный прогресс, чтобы пропуски не «замораживали» волну 1). */
+  static usesRollingWeek(p?: Pick<RoutinePeriodization, "weekMode" | "version">): boolean {
+    if (!p || p.version === "v2") return false;
+    return p.weekMode === "rolling";
+  }
+
+  /** Календарный индекс недели (0-based), с которой начинается `trainingWeek` (учитывая встроенные разгрузки). */
+  static rawWeekStart(p: Pick<RoutinePeriodization, "deloadWeeks" | "version">, trainingWeek: number): number {
+    const target = Math.max(0, Math.trunc(trainingWeek));
+    if (target === 0 || !p.deloadWeeks?.length) return target;
+    let passed = 0;
+    const limit = LaidDupPlan.totalWeeks(p) + target + 2;
+    for (let raw = 0; raw <= limit; raw++) {
+      if (LaidDupPlan.isDeloadWeek(p, raw)) continue;
+      if (passed === target) return raw;
+      passed++;
+    }
+    return target;
+  }
+
+  /** Сколько календарных дней прошло с последней выполненной силовой тренировки цикла до `today` (0, если записей нет). */
+  static cycleGapDays(cycle: readonly Routine[], workouts: readonly Workout[], today: string): number {
+    const ids = new Set(cycle.map((r) => r.id));
+    let latest: string | null = null;
+    for (const w of workouts) {
+      if (w.date >= today) continue;
+      if (w.routineId && !ids.has(w.routineId)) continue;
+      if (!w.routineId) continue;
+      if (!w.exercises.some((e) => e.sets.some((s) => s.done && !s.warmup))) continue;
+      if (!latest || w.date > latest) latest = w.date;
+    }
+    if (!latest) return 0;
+    const ms = new Date(`${today}T12:00:00Z`).getTime() - new Date(`${latest}T12:00:00Z`).getTime();
+    return Math.max(0, Math.round(ms / 86_400_000));
+  }
+
   static effectiveRawWeek(
     cycle: readonly Routine[],
     workouts: readonly Workout[],
@@ -411,7 +447,7 @@ export class LaidDupPlan {
     const first = cycle[0]?.periodization;
     if (!first) return 0;
     const calRaw = LaidDupPlan.weekOf(first.startMonday, today);
-    if (first.weekMode !== "rolling") return calRaw;
+    if (!LaidDupPlan.usesRollingWeek(first)) return calRaw;
     if (calRaw < 0) return calRaw;
     const ids = new Set(cycle.map((r) => r.id));
     let completed = 0;
@@ -923,11 +959,33 @@ export class LaidDupPlan {
       }
 
       const waveIdx = position.wave - 1;
-      const recipe =
-        day === "pull1"
-          ? LAID_V2_TRAP_MATRIX[stimulus][waveIdx]
-          : LAID_V2_MAIN_MATRIX[stimulus][waveIdx];
+      const matrix = day === "pull1" ? LAID_V2_TRAP_MATRIX[stimulus] : LAID_V2_MAIN_MATRIX[stimulus];
+      const recipe = matrix[waveIdx];
       const workSets = day === "legs2" ? 2 : recipe.workSets;
+      const heavyWeight = noPercent ? 0 : LaidDupPlan.weight(maxKg, recipe.heavyPct);
+      const workWeight = noPercent ? 0 : LaidDupPlan.weight(maxKg, recipe.workPct);
+      let heavyBumpCount = 0;
+      let workBumpCount = 0;
+      if (!noPercent && waveIdx > 0) {
+        for (let w = 1; w <= waveIdx; w++) {
+          const prev = matrix[w - 1];
+          const cur = matrix[w];
+          if (
+            cur.heavyPct > prev.heavyPct &&
+            cur.heavyReps === prev.heavyReps &&
+            LaidDupPlan.weight(maxKg, cur.heavyPct) <= LaidDupPlan.weight(maxKg, prev.heavyPct)
+          ) {
+            heavyBumpCount += 1;
+          }
+          if (
+            cur.workPct > prev.workPct &&
+            cur.workReps === prev.workReps &&
+            LaidDupPlan.weight(maxKg, cur.workPct) <= LaidDupPlan.weight(maxKg, prev.workPct)
+          ) {
+            workBumpCount += 1;
+          }
+        }
+      }
       return {
         version: "v2",
         stimulus,
@@ -941,16 +999,18 @@ export class LaidDupPlan {
         painFlag,
         maxKg,
         heavy: {
-          reps: recipe.heavyReps,
+          reps: recipe.heavyReps + heavyBumpCount,
           percent: noPercent ? 0 : recipe.heavyPct,
-          weightKg: noPercent ? 0 : LaidDupPlan.weight(maxKg, recipe.heavyPct),
+          weightKg: heavyWeight,
           light: false,
+          ...(heavyBumpCount > 0 ? { repBump: true } : {}),
         },
         work: {
           sets: workSets,
-          reps: recipe.workReps,
+          reps: recipe.workReps + workBumpCount,
           percent: noPercent ? 0 : recipe.workPct,
-          weightKg: noPercent ? 0 : LaidDupPlan.weight(maxKg, recipe.workPct),
+          weightKg: workWeight,
+          ...(workBumpCount > 0 ? { repBump: true } : {}),
         },
       };
     }
@@ -1262,7 +1322,8 @@ export class LaidDupPlan {
       : undefined;
     const effectiveExtras = isV3 || isV2 ? true : input.extras;
     const effectiveLight = isV3 || isV2 ? true : input.light;
-    const effectiveWeekMode = input.weekMode ?? (isV2 ? "rolling" : "calendar");
+    const effectiveWeekMode = isV2 ? "calendar" : (input.weekMode ?? "calendar");
+    const effectiveAutoEscalate = input.autoEscalate ?? isV2;
     const targetDays = daysForVersion(input.version);
     return targetDays.map((day) => ({
       id: crypto.randomUUID(),
@@ -1300,7 +1361,7 @@ export class LaidDupPlan {
         ...(substitutions ? { substitutions } : {}),
         ...(calibrationLifts ? { calibrationLifts } : {}),
         ...(painFlags ? { painFlags } : {}),
-        ...(input.autoEscalate ? { autoEscalate: true } : {}),
+        ...(effectiveAutoEscalate ? { autoEscalate: true } : {}),
         ...(effectiveWeekMode === "rolling" ? { weekMode: "rolling" as const } : {}),
         ...(deloadWeeks?.length ? { deloadWeeks } : {}),
       },
@@ -1308,7 +1369,7 @@ export class LaidDupPlan {
   }
 
   /** В один клик обновляет существующий цикл Лейда (v1) до «Умного DUP v2», сохраняя даты старта, максимумы и историю. */
-  static upgradeCycleToV2(cycle: readonly Routine[]): Routine[] {
+  static upgradeCycleToV2(cycle: readonly Routine[], options?: { minorMode?: boolean }): Routine[] {
     if (!cycle.length) return [];
     const first = LaidDupPlan.periodizationOf(cycle[0]);
     if (!first) return [...cycle];
@@ -1321,9 +1382,10 @@ export class LaidDupPlan {
         version: "v2",
         extras: true,
         light: true,
-        weekMode: "rolling",
+        ...(!options?.minorMode ? { autoEscalate: true } : {}),
         deloadWeeks: prev.deloadWeeks?.length ? prev.deloadWeeks : [LAID_V2_DELOAD_WEEK],
       };
+      delete nextPeriodization.weekMode;
       delete nextPeriodization.substitutions;
       return {
         ...routine,
@@ -1424,14 +1486,30 @@ export class LaidDupPlan {
   static planFor(
     routine: Routine,
     date: string,
-    options?: { workouts?: readonly Workout[]; cycle?: readonly Routine[]; accountId?: string; longLevers?: boolean },
+    options?: {
+      workouts?: readonly Workout[];
+      cycle?: readonly Routine[];
+      today?: string;
+      accountId?: string;
+      longLevers?: boolean;
+    },
   ): LaidDayPlan | null {
     const p = LaidDupPlan.periodizationOf(routine);
     if (!p) return null;
-    const raw =
-      p.weekMode === "rolling" && options?.workouts
-        ? LaidDupPlan.effectiveRawWeek(options.cycle?.length ? options.cycle : [routine], options.workouts, date)
-        : LaidDupPlan.weekOf(p.startMonday, date);
+    let raw: number;
+    if (LaidDupPlan.usesRollingWeek(p) && options?.workouts) {
+      const cycle = options.cycle?.length ? options.cycle : [routine];
+      if (options.today && date > options.today) {
+        const baseRaw = LaidDupPlan.effectiveRawWeek(cycle, options.workouts, options.today);
+        const calToday = LaidDupPlan.weekOf(p.startMonday, options.today);
+        const calTarget = LaidDupPlan.weekOf(p.startMonday, date);
+        raw = calToday < 0 ? calTarget : baseRaw + Math.max(0, calTarget - calToday);
+      } else {
+        raw = LaidDupPlan.effectiveRawWeek(cycle, options.workouts, date);
+      }
+    } else {
+      raw = LaidDupPlan.weekOf(p.startMonday, date);
+    }
     const effWeek = LaidDupPlan.weekPosition(p, raw).week;
     return LaidDupPlan.day(p.day, raw, LaidDupPlan.maxesFor(p, effWeek), {
       version: p.version,
@@ -1453,7 +1531,7 @@ export class LaidDupPlan {
   ): { state: "done" | "missed" | "ahead"; date?: string } {
     const p = LaidDupPlan.periodizationOf(routine);
     if (!p) return { state: "ahead" };
-    if (p.weekMode === "rolling") {
+    if (LaidDupPlan.usesRollingWeek(p)) {
       const doneDates = workouts
         .filter((w) => {
           if (w.routineId !== routine.id) return false;
@@ -1583,7 +1661,7 @@ export class LaidDupPlan {
     today: string,
     options: { maxJumpFactor?: number } = {},
   ): { lift: LaidLift; from: number; estimate: number; to: number }[] {
-    const settingStart = addCalendarDays(p.startMonday, p.maxesFromWeek * 7);
+    const settingStart = addCalendarDays(p.startMonday, LaidDupPlan.rawWeekStart(p, p.maxesFromWeek) * 7);
     const window = addCalendarDays(today, -LaidDupPlan.SUGGEST_DAYS);
     const since = settingStart > window ? settingStart : window;
     const isTmVersion = p.version === "v2" || p.version === "v3";
@@ -1636,7 +1714,7 @@ export class LaidDupPlan {
     triggerDeloadFlag?: boolean;
   }> {
     if (p.version !== "v2" && p.version !== "v3") return [];
-    const settingStart = addCalendarDays(p.startMonday, p.maxesFromWeek * 7);
+    const settingStart = addCalendarDays(p.startMonday, LaidDupPlan.rawWeekStart(p, p.maxesFromWeek) * 7);
     const results: Array<{
       lift: LaidLift;
       fromMax: number;
@@ -1725,31 +1803,32 @@ export class LaidDupPlan {
       return results;
     }
 
-    for (const lift of ["squat", "bench", "deadlift"] as const) {
+    for (const lift of ["squat", "bench", "deadlift", "ohp"] as const) {
       if (p.painFlags?.includes(lift) || p.calibrationLifts?.includes(lift)) continue;
       const exId = LaidDupPlan.liftExerciseId(lift, p.substitutions, p.version);
       const liftWorkouts = workouts
         .filter(
           (w) =>
-            w.date >= settingStart &&
+            (w.programDate ?? w.date) >= settingStart &&
             w.date <= today &&
             !DeloadEngine.isDeloadName(w.name) &&
             w.exercises.some(
               (e) =>
                 e.exerciseId === exId &&
-                e.sets.some((s) => s.done && !s.warmup && s.weight > 0 && s.reps >= 1 && s.reps <= 8),
+                e.sets.some((s) => s.done && !s.warmup && s.weight > 0 && s.reps >= 1 && s.reps <= 10),
             ),
         )
-        .sort((a, b) => a.date.localeCompare(b.date))
+        .sort((a, b) => (a.programDate ?? a.date).localeCompare(b.programDate ?? b.date))
         .slice(-6);
 
       if (!liftWorkouts.length) continue;
 
       let positiveStreak = 0;
       let negativeStreak = 0;
-      const currentTm = Math.round(p.maxes[lift] * 0.9 * 2) / 2;
+      let workingTm = p.maxes[lift];
       let lastChangePct = 0;
       let lastStatus: "increased" | "decreased" | null = null;
+      let overrideTm: number | null = null;
 
       for (const w of liftWorkouts) {
         const entry = w.exercises.find((e) => e.exerciseId === exId);
@@ -1761,22 +1840,41 @@ export class LaidDupPlan {
         if (!topSet) continue;
         const weekIdx = Math.max(0, LaidDupPlan.weekOf(p.startMonday, w.programDate ?? w.date));
         const dayKey: LaidDay =
-          lift === "squat" ? "legs1" : lift === "bench" ? "push1" : "pull1";
-        const planned = LaidDupPlan.day(dayKey, weekIdx, p.maxes, {
+          lift === "squat" ? "legs1" : lift === "bench" ? "push1" : lift === "ohp" ? "push2" : "pull1";
+        const planned = LaidDupPlan.day(dayKey, weekIdx, { ...p.maxes, [lift]: workingTm }, {
           version: "v2",
           light: p.light,
           substitutions: p.substitutions,
           deloadWeeks: p.deloadWeeks,
         });
         if (planned.isDeload) continue;
-        // Сверяем только если вес близок к плановому топ-сету (в пределах ±12%)
+        // Если пользователь поднял вес заметно выше плана (> +12%) и выполнил повторы чисто — подтягиваем TM по e1RM (ограниченно +10%)
         if (planned.heavy.weightKg > 0 && Math.abs(topSet.weight - planned.heavy.weightKg) / planned.heavy.weightKg > 0.12) {
+          if (
+            topSet.weight > planned.heavy.weightKg * 1.12 &&
+            topSet.reps >= Math.max(1, planned.heavy.reps - 1) &&
+            topSet.reps <= 10 &&
+            (topSet.rir === null || topSet.rir >= 1)
+          ) {
+            const est1Rm = OneRepMaxFormulas.rirAdjustedEpley(topSet.weight, topSet.reps, topSet.rir);
+            if (est1Rm !== null) {
+              const estTm = Math.round(est1Rm * LaidDupPlan.V2_TM_FACTOR * 2) / 2;
+              if (estTm >= workingTm * 1.03) {
+                const capped = Math.min(workingTm * 1.1, estTm);
+                workingTm = Math.max(20, Math.min(MAX_KG, Math.round(capped * 2) / 2));
+                overrideTm = workingTm;
+                lastStatus = "increased";
+                lastChangePct = Math.round(((workingTm - p.maxes[lift]) / p.maxes[lift]) * 1000) / 1000;
+              }
+            }
+          }
           continue;
         }
+        const waveTargetRir = planned.position.wave === 1 ? 2.5 : planned.position.wave === 2 ? 2 : 1.25;
         const dec = ProgressionEngine.evaluateTmUpdate({
-          currentTM: currentTm,
+          currentTM: workingTm,
           targetReps: planned.heavy.reps,
-          targetRIR: 2,
+          targetRIR: waveTargetRir,
           actualReps: topSet.reps,
           actualRIR: topSet.rir,
           positiveStreak,
@@ -1785,23 +1883,26 @@ export class LaidDupPlan {
         positiveStreak = dec.stateUpdated.positiveStreak;
         negativeStreak = dec.stateUpdated.negativeStreak;
         if (dec.changePct !== 0 && (dec.status === "increased" || dec.status === "decreased")) {
-          lastChangePct = dec.changePct;
+          workingTm = Math.max(20, Math.min(MAX_KG, dec.newTM));
+          overrideTm = null;
+          lastChangePct = Math.round(((workingTm - p.maxes[lift]) / p.maxes[lift]) * 1000) / 1000;
           lastStatus = dec.status;
         }
       }
 
-      if (lastStatus && lastChangePct !== 0) {
-        const rawNext = p.maxes[lift] * (1 + lastChangePct);
-        const toMax = Math.max(20, Math.min(MAX_KG, Math.round(rawNext / 2.5) * 2.5));
-        if (toMax !== p.maxes[lift]) {
-          results.push({
-            lift,
-            fromMax: p.maxes[lift],
-            toMax,
-            changePct: lastChangePct,
-            status: lastStatus,
-          });
-        }
+      const toMax =
+        overrideTm ??
+        (lastStatus && lastChangePct !== 0
+          ? Math.max(20, Math.min(MAX_KG, Math.round(workingTm * 2) / 2))
+          : p.maxes[lift]);
+      if (lastStatus && toMax !== p.maxes[lift]) {
+        results.push({
+          lift,
+          fromMax: p.maxes[lift],
+          toMax,
+          changePct: Math.round(((toMax - p.maxes[lift]) / p.maxes[lift]) * 1000) / 1000,
+          status: toMax > p.maxes[lift] ? "increased" : "decreased",
+        });
       }
     }
     return results;
@@ -1816,18 +1917,45 @@ export class LaidDupPlan {
     if (options.minorMode) return null;
     const position = LaidDupPlan.weekPosition(p, LaidDupPlan.weekOf(p.startMonday, today));
     if (position.finished) return null;
-    const applied = LaidDupPlan.suggestion(p, workouts, today, { maxJumpFactor: options.maxJumpFactor });
+    const suggested = LaidDupPlan.suggestion(p, workouts, today, { maxJumpFactor: options.maxJumpFactor });
+    const applied = [...suggested];
+    let fromWeek = position.week;
+
+    if (p.version === "v2" && position.week < LAID_WEEKS - 1) {
+      const autoreg = LaidDupPlan.tmAutoregSuggestions(p, workouts, today);
+      for (const u of autoreg) {
+        if (applied.some((a) => a.lift === u.lift)) continue;
+        const cappedTo =
+          options.maxJumpFactor && options.maxJumpFactor > 1 && u.toMax > u.fromMax
+            ? Math.min(u.toMax, Math.round(u.fromMax * options.maxJumpFactor * 2) / 2)
+            : u.toMax;
+        if (cappedTo !== u.fromMax) {
+          applied.push({
+            lift: u.lift,
+            from: u.fromMax,
+            estimate: Math.round((cappedTo / LaidDupPlan.V2_TM_FACTOR) * 10) / 10,
+            to: cappedTo,
+          });
+        }
+      }
+      if (!suggested.length && applied.length) {
+        fromWeek = Math.min(LAID_WEEKS - 1, position.week + 1);
+      }
+    }
+
     if (!applied.length) return null;
     const maxes = { ...p.maxes };
     for (const item of applied) maxes[item.lift] = item.to;
-    return { maxes, applied, fromWeek: position.week };
+    return { maxes, applied, fromWeek };
   }
 
   static autoNotice(update: LaidAutoUpdate, substitutions?: LaidSubstitutions, version?: LaidVersion): string {
     const list = update.applied
       .map((item) => `${LaidDupPlan.liftLabel(item.lift, substitutions, version)} ${formatKg(item.from)} → ${formatKg(item.to)} кг`)
       .join("; ");
-    return `Максимумы обновлены автоматически: ${list}. Оценка — по подходам ${LaidDupPlan.windowText(LaidDupPlan.SUGGEST_DAYS)}, новые веса — с недели ${update.fromWeek + 1}.`;
+    return version === "v2"
+      ? `ТМ адаптирован автоматически: ${list}. Новые веса волн действуют с недели ${update.fromWeek + 1}.`
+      : `Максимумы обновлены автоматически: ${list}. Оценка — по подходам ${LaidDupPlan.windowText(LaidDupPlan.SUGGEST_DAYS)}, новые веса — с недели ${update.fromWeek + 1}.`;
   }
 
   static withMaxes(p: RoutinePeriodization, maxes: LaidMaxes, fromWeek: number): RoutinePeriodization {

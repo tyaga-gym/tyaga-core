@@ -51,7 +51,8 @@ export function buildWeekLabel(
   options: { isDeload?: boolean; totalWeeks?: number; version?: LaidVersion } = {},
 ): string {
   const isV3 = options.version === "v3";
-  const total = options.totalWeeks ?? (isV3 ? LAID_V3_WEEKS : LAID_WEEKS);
+  const isV2 = options.version === "v2";
+  const total = options.totalWeeks ?? (isV3 ? LAID_V3_WEEKS : isV2 ? LAID_WEEKS + 1 : LAID_WEEKS);
   if (isV3) {
     if (options.isDeload || position.raw === 5) {
       return `Неделя ${Math.max(1, position.raw + 1)} из ${total} · активная разгрузка (5+1)`;
@@ -63,6 +64,10 @@ export function buildWeekLabel(
     return `Неделя ${Math.max(1, position.raw + 1)} из ${total} · разгрузочная неделя`;
   }
   if (position.finished) return `Неделя ${position.raw + 1} · схема недели 9 · цикл закончен — обнови максимумы`;
+  if (isV2) {
+    const waveName = LAID_WAVE_META[position.wave].title.toLowerCase();
+    return `Неделя ${Math.max(1, position.raw + 1)} из ${total} · волна ${position.wave} (${waveName}, круг ${position.inWave + 1}/3)`;
+  }
   if (total > LAID_WEEKS) {
     return `Неделя ${Math.max(1, position.raw + 1)} из ${total} · волна ${position.wave} (схема нед. ${position.week + 1})`;
   }
@@ -219,6 +224,53 @@ export function buildWeekGuide(
         "Завершение 9-недельного блока. После этой недели обязательно сделай 1 разгрузочную неделю (50–60 % веса, половина подходов, RIR 4), затем обнови 1ПМ.",
     },
   };
+  const v2FocusByWeek: Record<number, { title: string; summary: string }> = {
+    1: {
+      title: "Втягивание · круг 1/3 (H / S / M)",
+      summary:
+        "Старт волны 1 от 90 % ТМ: тяжёлые S-тройки стоят в Жим 1 (95 % ТМ) и Трэп-тяге (92,5 % ТМ), присед в Ноги 1 — объёмный H (1×6 + 3×10). Оставь 2–3 повтора в запасе, чтобы алгоритм точно откалибровал ТМ.",
+    },
+    2: {
+      title: "Ротация стимулов · круг 2/3 волны 1",
+      summary:
+        "Акцент меняется: тяжёлые тройки S переходят на присед (Ноги 1) и жим стоя (Жим 2), а Жим 1 и Трэп-тяга переходят в средний/объёмный режим (M / H). Даже при пропусках на прошлой неделе схема двигается вперёд.",
+    },
+    3: {
+      title: "Финал волны 1 · круг 3/3 (выравнивание)",
+      summary:
+        "Завершаем первый круг H/M/S (Ноги 2 выходят на S-тройки 95 % ТМ, Жим 1 — в объёмный H 1×6 + 3×10). С 4-й недели проценты волны вырастут на +2,5 % ТМ.",
+    },
+    4: {
+      title: "Волна 2 · Интенсификация (круг 1/3, +2,5 % ТМ)",
+      summary:
+        "Старт второй волны: рабочие проценты поднялись до 87,5 / 92,5 / 97,5 % ТМ (тяжёлая четвёрка на M и тройка на S). ТМ при необходимости уже скорректирован по твоим топ-сетам волны 1.",
+    },
+    5: {
+      title: "Пик объёма волны 2 · круг 2/3",
+      summary:
+        "Стимул S снова на Ноги 1 и Жим 2 (97,5 % ТМ), Жим 1 идёт в 1×4 @ 92,5 % + 3×8 @ 80 %. Контролируй RIR 1,5–2 и отдых 2,5–3,5 мин — впереди активная разгрузка.",
+    },
+    6: {
+      title: "Завершение интенсификации · круг 3/3",
+      summary:
+        "Шестая неделя волны 2 перед разгрузкой. Дотяни чистые повторы без отказа; после этой недели цикл автоматически снизит объём и вес для восстановления ЦНС.",
+    },
+    7: {
+      title: "Выход на пик · волна 3 (круг 1/3, до 100 % ТМ)",
+      summary:
+        "После разгрузки стартует пиковая волна 3: 90 / 95 / 100 % ТМ (Жим 1 S — 1×3 @ 100 % ТМ + 3×4 @ 90 %). Усталость сброшена — реализуй накопленную силу.",
+    },
+    8: {
+      title: "Силовой пик · волна 3 (круг 2/3)",
+      summary:
+        "Тяжёлые тройки S на приседе (Ноги 1) и жиме стоя (Жим 2) на 100 % ТМ при топ RIR 1–1,5. Откатные подходы поджаты (4–8 повторений) под повышенную интенсивность.",
+    },
+    9: {
+      title: "Финальный круг цикла · реализация силы",
+      summary:
+        "Заключительная неделя 10-недельного цикла DUP v2: Ноги 2 (присед S 100 % ТМ), Жим 1 (H 90 % ТМ). После финиша система посчитает итоговый e1RM и предложит стартовый ТМ на новый цикл.",
+    },
+  };
   const baseRirByWave: Record<1 | 2 | 3, string> = isV2
     ? {
         1: "База: топ RIR 2–3 · откатные RIR 2,5–3",
@@ -230,17 +282,15 @@ export function buildWeekGuide(
         2: options.light ? "База: топ RIR 1–2 · откатные RIR 2–3" : "База: топ RIR 1 · откатные RIR 2–3",
         3: options.light ? "База: топ RIR 1 · откатные RIR 2" : "База: топ RIR 0,5–1 · откатные RIR 2",
       };
-  const info = focusByWeek[weekNumber] ?? focusByWeek[1];
+  const info = (isV2 ? v2FocusByWeek[weekNumber] : focusByWeek[weekNumber]) ?? focusByWeek[1];
   return {
     weekNumber: totalWeeks > LAID_WEEKS ? Math.max(1, position.raw + 1) : weekNumber,
     totalWeeks,
     wave: position.wave,
     waveTitle: waveMeta.title,
-    badge: isV2 ? `DUP v2 · Волна ${position.wave}` : `Волна ${position.wave} · ${waveMeta.title}`,
+    badge: isV2 ? `DUP v2 · Волна ${position.wave} (${position.inWave + 1}/3)` : `Волна ${position.wave} · ${waveMeta.title}`,
     focusTitle: info.title,
-    summary: isV2
-      ? `Умный DUP v2 (ТМ = 90 % 1ПМ, без синглов 1ПМ). Эксцентрика 2–3 с и пауза 0,5 с в растяжении; тяжёлые S-сессии разнесены по разным неделям волны.`
-      : info.summary,
+    summary: info.summary,
     baseRir: baseRirByWave[position.wave],
     auxRir: isV2
       ? position.wave === 3
@@ -366,20 +416,31 @@ export function buildExerciseGuidance(
       };
     }
     const waveRir =
-      plan.position.wave === 1
-        ? "Топ RIR 1–2 · раб. RIR 2–3"
-        : plan.position.wave === 2
-          ? "Топ RIR 1 · раб. RIR 2–3"
-          : "Топ RIR 0,5–1 · раб. RIR 2";
+      plan.version === "v2"
+        ? plan.position.wave === 1
+          ? "Топ RIR 2–3 · раб. RIR 2,5–3"
+          : plan.position.wave === 2
+            ? "Топ RIR 1,5–2 · раб. RIR 2–2,5"
+            : "Топ RIR 1–1,5 · раб. RIR 1,5–2"
+        : plan.position.wave === 1
+          ? "Топ RIR 1–2 · раб. RIR 2–3"
+          : plan.position.wave === 2
+            ? "Топ RIR 1 · раб. RIR 2–3"
+            : "Топ RIR 0,5–1 · раб. RIR 2";
     const heavyDay = plan.work.reps <= 6;
+    const stimTag = plan.version === "v2" && plan.stimulus ? ` · стимул ${plan.stimulus}` : "";
+    const bumpNote =
+      plan.heavy.repBump || plan.work.repBump
+        ? " Шаг блинов 2,5 кг мал для этой волны — добавлено повторение для прогрессии."
+        : "";
     return {
       role: "lift",
-      roleLabel: `База DUP · Волна ${plan.position.wave}`,
+      roleLabel: `${plan.version === "v2" ? "DUP v2" : "База DUP"} · Волна ${plan.position.wave}${stimTag}`,
       rirLabel: waveRir,
-      rirPlaceholder: plan.position.wave === 3 ? "1" : "1–2",
-      restSeconds: heavyDay ? 240 : 180,
-      restLabel: heavyDay ? "3–5 мин" : "3–4 мин",
-      detail: `Неделя ${plan.position.week + 1}: сначала 1 тяжёлый подход (${plan.heavy.reps} повт.), затем ${plan.work.sets} откатных по ${plan.work.reps}.`,
+      rirPlaceholder: plan.position.wave === 3 ? "1" : plan.version === "v2" && plan.position.wave === 1 ? "2–3" : "1–2",
+      restSeconds: plan.version === "v2" ? (heavyDay ? 210 : 165) : heavyDay ? 240 : 180,
+      restLabel: plan.version === "v2" ? (heavyDay ? "3–3,5 мин" : "2,5–3 мин") : heavyDay ? "3–5 мин" : "3–4 мин",
+      detail: `Неделя ${Math.max(1, plan.position.raw + 1)}: сначала 1 тяжёлый подход (${plan.heavy.reps} повт.), затем ${plan.work.sets} откатных по ${plan.work.reps}.${bumpNote}`,
     };
   }
 
@@ -687,10 +748,15 @@ export function formatDayDescription(plan: LaidDayPlan): string {
     plan.liftExerciseId !== plan.originalLiftExerciseId
       ? `Замена вместо «${exerciseById(plan.originalLiftExerciseId)?.name ?? LAID_LIFT_LABEL[plan.lift]}»: волновая периодизация и проценты сохранены.`
       : "";
+  const repBumpNote =
+    heavy.repBump || work.repBump
+      ? "Вес совпал с прошлой волной из-за шага блинов — добавлено +1 повторение для прогрессии."
+      : "";
   return [
     `${buildWeekLabel(plan.position, labelOpts)}.`,
     `${LAID_PLAN_MARK} 1 × ${heavy.reps} ${repsWord(heavy.reps)} · ${formatPct(heavy.percent)} % от ${maxRef} (${formatKg(plan.maxKg)} кг) = ${formatKg(heavy.weightKg)} кг${heavy.light ? " (облегчённо, не по оригиналу)" : ""}.`,
     `Затем ${work.sets} × ${work.reps} ${repsWord(work.reps)} · ${formatPct(work.percent)} % = ${formatKg(work.weightKg)} кг${work.light ? " (облегчённо)" : ""}.`,
+    ...(repBumpNote ? [repBumpNote] : []),
     ...(replacedNote ? [replacedNote] : []),
   ].join(" ");
 }

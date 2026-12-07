@@ -1,4 +1,6 @@
 import { DeloadEngine } from "./DeloadEngine";
+import { GymInventoryStore } from "./GymInventory";
+import { ProgressionEngine, toProgressionInventory, type DetrainingPlan, type ProgressionInventory } from "./ProgressionEngine";
 import { WorkoutReference } from "./WorkoutReference";
 import { LaidDupPlan, type LaidDayPlan } from "./LaidDupPlan";
 import {
@@ -198,12 +200,18 @@ export class TrainingProgram {
     const workout = makeWorkout([], [], timeZone);
     // A move changes the training day, not the plan phase (including Laid's independent cycle).
     const phaseDate = programDate ?? today;
+    const laidCycle = options?.cycle?.length ? options.cycle : [this.routine];
     const laid = LaidDupPlan.planFor(r, phaseDate, {
       workouts: history,
       cycle: options?.cycle,
       accountId: options?.accountId,
       longLevers: options?.longLevers,
+      today,
     });
+    const gapDays =
+      laid && r.periodization?.version === "v2" && phaseDate <= today
+        ? LaidDupPlan.cycleGapDays(laidCycle, history, today)
+        : 0;
     const cycle = laid ? undefined : r.cycle;
     const deload = !laid && this.isDeload(history, phaseDate);
     const built: Workout = {
@@ -309,23 +317,77 @@ export class TrainingProgram {
         }];
       }),
     };
-    return laid ? this.withLaid(built, laid) : built;
+    return laid ? this.withLaid(built, laid, { gapDays, accountId: options?.accountId }) : built;
+  }
+  private static detrainEntrySets(
+    sets: WorkoutExercise["sets"],
+    def: ReturnType<typeof exerciseForEntry>,
+    gapDays: number,
+    detrainPlan: DetrainingPlan,
+    inv: ProgressionInventory,
+  ): WorkoutExercise["sets"] {
+    const loadMode = def?.recording.loadMode ?? "total_external";
+    const scalableWeight =
+      loadMode !== "bodyweight" && loadMode !== "assisted_bodyweight" && def?.recording.type !== "duration";
+    const working = sets.filter((s) => !s.warmup);
+    if (!working.length) return sets;
+    const keepCount = ProgressionEngine.applyDetrainingToPlan(
+      working[0].weight,
+      working.length,
+      gapDays,
+      loadMode,
+      inv,
+    ).setsCount;
+    const keptIds = new Set(working.slice(0, keepCount).map((s) => s.id));
+    const rirFloor = detrainPlan.rirFloor;
+    return sets
+      .filter((s) => s.warmup || keptIds.has(s.id))
+      .map((s) => {
+        if (s.warmup) return s;
+        const nextWeight =
+          scalableWeight && s.weight > 0
+            ? ProgressionEngine.applyDetrainingToPlan(s.weight, keepCount, gapDays, loadMode, inv).weightKg
+            : s.weight;
+        const hasHistoryOrPlan = s.weight > 0 || s.reps > 0;
+        const nextRir =
+          rirFloor != null && hasHistoryOrPlan
+            ? s.rir == null
+              ? rirFloor
+              : Math.max(s.rir, rirFloor)
+            : s.rir;
+        return { ...s, weight: nextWeight, rir: nextRir };
+      });
   }
   /**
    * Тренировка программы с периодизацией: у базового упражнения дня тяжёлый подход и четыре рабочих с весами плана
    * (вес из «Прошлого» его не подменяет), у вспомогательных — повторения недели и пометка «добавлено»; в заметке — неделя.
    */
-  private withLaid(workout: Workout, plan: LaidDayPlan): Workout {
+  private withLaid(
+    workout: Workout,
+    plan: LaidDayPlan,
+    options?: { gapDays?: number; accountId?: string },
+  ): Workout {
     const p = this.routine.periodization!;
     const day = p.day;
     const subs = p.substitutions;
     const totalWeeks = LaidDupPlan.totalWeeks(p);
     const isV3 = p.version === "v3";
     const isV2 = p.version === "v2";
+    const gapDays = isV2 && !plan.isDeload ? (options?.gapDays ?? 0) : 0;
+    const detrainPlan = gapDays >= 7 ? ProgressionEngine.evaluateDetraining(gapDays) : null;
+    const detrainInv = detrainPlan?.active
+      ? toProgressionInventory(GymInventoryStore.read(options?.accountId))
+      : null;
+    const detrainPct = detrainPlan?.active ? Math.round((1 - detrainPlan.weightMultiplier) * 100) : 0;
     const week = LaidDupPlan.weekLabel(plan.position, { isDeload: plan.isDeload, totalWeeks, version: p.version });
     const notesParts = [
       workout.notes,
       week,
+      ...(detrainPlan?.active
+        ? [
+            `${detrainPlan.label} (${gapDays} дн. без тренировок): мягкий возврат в DUP v2 (−${detrainPct}% веса и снижен объём, RIR ≥ ${detrainPlan.rirFloor}).`,
+          ]
+        : []),
       ...(plan.isDeload
         ? [
             isV3
@@ -340,8 +402,18 @@ export class TrainingProgram {
       ...workout,
       notes: notesParts.join("\n\n"),
       exercises: workout.exercises.map((entry) => {
-        if (entry.exerciseId === plan.liftExerciseId)
-          return { ...entry, sets: LaidDupPlan.liftSets(plan), repMin: undefined, repMax: undefined, progressionNote: LaidDupPlan.describe(plan) };
+        if (entry.exerciseId === plan.liftExerciseId) {
+          const rawSets = LaidDupPlan.liftSets(plan);
+          const sets =
+            detrainPlan?.active && detrainInv
+              ? TrainingProgram.detrainEntrySets(rawSets, exerciseForEntry(entry), gapDays, detrainPlan, detrainInv)
+              : rawSets;
+          const baseNote = LaidDupPlan.describe(plan);
+          const progressionNote = detrainPlan?.active
+            ? `${baseNote}\n${detrainPlan.label} (${gapDays} дн. паузы): −${detrainPct}% веса, ${sets.length} подх., RIR ≥ ${detrainPlan.rirFloor}.`
+            : baseNote;
+          return { ...entry, sets, repMin: undefined, repMax: undefined, progressionNote };
+        }
         if (plan.isDeload) {
           const def = exerciseForEntry(entry);
           const loadMode = def?.recording.loadMode;
@@ -375,21 +447,39 @@ export class TrainingProgram {
         if (reps !== null) {
           // Волновая подсобка (push press 4/8/12, наклонный жим 12/4/8 или 12/6/8 в v2): если подходы взялись из истории
           // с другим числом повторений, подстраиваем повторы под текущую неделю волны, а пустые (без истории) не выдумываем.
-          const sets = entry.sets.map((s) =>
+          const tunedSets = entry.sets.map((s) =>
             !s.warmup && s.reps > 0 && s.reps !== reps ? { ...s, reps } : s,
           );
+          const sets =
+            detrainPlan?.active && detrainInv
+              ? TrainingProgram.detrainEntrySets(tunedSets, exerciseForEntry(entry), gapDays, detrainPlan, detrainInv)
+              : tunedSets;
           const workCount = sets.filter((s) => !s.warmup).length;
+          const baseNote = `Волна недели: ${workCount} × ${reps} ${LaidDupPlan.repsWord(reps)} (RPE 8–9) — подбери вес под это число повторений.`;
           return {
             ...entry,
             sets,
             repMin: reps,
             repMax: reps,
-            progressionNote: `Волна недели: ${workCount} × ${reps} ${LaidDupPlan.repsWord(reps)} (RPE 8–9) — подбери вес под это число повторений.`,
+            progressionNote: detrainPlan?.active
+              ? `${baseNote} ${detrainPlan.label}: −${detrainPct}% веса, RIR ≥ ${detrainPlan.rirFloor}.`
+              : baseNote,
           };
         }
+        const sets =
+          detrainPlan?.active && detrainInv
+            ? TrainingProgram.detrainEntrySets(entry.sets, exerciseForEntry(entry), gapDays, detrainPlan, detrainInv)
+            : entry.sets;
+        const addedNote = LaidDupPlan.isAdded(day, entry.exerciseId, subs, p.version)
+          ? "Добавлено к оригиналу Лейда: в его таблице этого нет."
+          : undefined;
+        const detrainSuffix = detrainPlan?.active
+          ? `${detrainPlan.label}: мягкий возврат (−${detrainPct}% веса, RIR ≥ ${detrainPlan.rirFloor}).`
+          : undefined;
         return {
           ...entry,
-          progressionNote: LaidDupPlan.isAdded(day, entry.exerciseId, subs, p.version) ? "Добавлено к оригиналу Лейда: в его таблице этого нет." : undefined,
+          sets,
+          progressionNote: [addedNote, detrainSuffix].filter(Boolean).join(" ") || undefined,
         };
       }),
     };

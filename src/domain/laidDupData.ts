@@ -61,8 +61,8 @@ export type LaidDayPlan = {
   v3RepOutCap?: number;
   v3AccessoryRir?: number;
   maxKg: number;
-  heavy: LaidPlanSet & { light: boolean };
-  work: LaidPlanSet & { sets: number; light?: boolean };
+  heavy: LaidPlanSet & { light: boolean; repBump?: boolean };
+  work: LaidPlanSet & { sets: number; light?: boolean; repBump?: boolean };
 };
 
 export type LaidCalibrationGraduation = {
@@ -641,7 +641,7 @@ export const LAID_V2_SUMMARY_BULLETS: readonly { title: string; detail: string }
   },
   {
     title: "57–65 минут вместо 1,5 часов",
-    detail: "сбалансированный объём 10–20 подходов на каждую из 13 мышечных групп и плавающая неделя без «сгорания» волн.",
+    detail: "сбалансированный объём 10–20 подходов на каждую из 13 мышечных групп и автоадаптация ТМ с мягким возвратом после пропусков.",
   },
 ];
 

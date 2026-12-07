@@ -395,7 +395,7 @@ export class SmartCoach {
     const laidStates = laidCycles.map((c) => ({ cycle: c, state: LaidDupPlan.cycleState(c, workouts, today) }));
     const laidDeloadEntry = laidStates.find((x) => x.state.isCurrentDeload);
     const laidFinishedEntry = laidStates.find(({ state }) =>
-      state.first.weekMode !== "rolling" && state.position.finished &&
+      !LaidDupPlan.usesRollingWeek(state.first) && state.position.finished &&
       state.rawWeek === state.totalWeeks &&
       !LaidDupPlan.isDeloadWeek(state.first, state.totalWeeks - 1),
     );
