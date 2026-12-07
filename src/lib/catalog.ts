@@ -62,6 +62,9 @@ export function entrySpec(id: string): Omit<WorkoutExercise, "sets"> {
       : {}),
   };
 }
+const plateLoadedRows = new Set(["t-bar-row", "landmine-row", "meadows-row"]);
+export const recordsLoadedPlates = (id: string) => plateLoadedRows.has(id);
+
 export function recordingLabel(we: WorkoutExercise) {
   const spec = exerciseForEntry(we)?.recording;
   if (spec?.type === "duration") return "длительность в секундах";
@@ -70,7 +73,7 @@ export function recordingLabel(we: WorkoutExercise) {
   if (spec.loadMode === "bodyweight") return "без внешнего веса";
   if (spec.loadMode === "assisted_bodyweight") return "кг помощи";
   if (spec.loadMode === "added_bodyweight") return "кг дополнительного веса";
-  if (spec.loadMode === "machine_stack") return "кг на тренажёре";
+  if (spec.loadMode === "machine_stack") return recordsLoadedPlates(we.exerciseId) ? "кг блинов" : "кг на тренажёре";
   if (spec.loadMode === "per_implement") return "кг одной гантели";
   return "кг";
 }
@@ -86,7 +89,9 @@ export function recordingSentence(we: WorkoutExercise) {
   if (spec.loadMode === "bodyweight") return "Внешний вес не записывается.";
   if (spec.loadMode === "assisted_bodyweight") return "Записывается помощь в килограммах.";
   if (spec.loadMode === "added_bodyweight") return "Записывается добавленный груз в килограммах.";
-  if (spec.loadMode === "machine_stack") return "Записывается вес на тренажёре в килограммах.";
+  if (spec.loadMode === "machine_stack") return recordsLoadedPlates(we.exerciseId)
+    ? "Записывается только суммарный вес навешенных блинов в килограммах."
+    : "Записывается вес на тренажёре в килограммах.";
   if (spec.loadMode === "per_implement") return "Записывается вес одной гантели в килограммах.";
   return "Записывается общий вес на штанге в килограммах: гриф и блины.";
 }

@@ -103,6 +103,9 @@ const MODERATE_AXIAL_IDS = new Set([
   "db-row",
   "row-db",
   "barbell-hip-thrust",
+  "t-bar-row",
+  "landmine-row",
+  "meadows-row",
 ]);
 
 const LOW_AXIAL_IDS = new Set([

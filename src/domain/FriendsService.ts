@@ -1,8 +1,16 @@
 import type { TrainingMeetup } from "./TrainingMeetups";
 import type { SharedProgram } from "./SharedProgram";
+import { TrainingVolume } from "./TrainingVolume";
 import { addCalendarDays, localDate, weekStart } from "../lib/calendar";
-import { volumeSummary, workingSets } from "../lib/model";
-import type { Workout } from "../lib/types";
+import {
+  MUSCLES,
+  entryName,
+  exerciseForEntry,
+  recordingNote,
+  volumeSummary,
+  workingSets,
+} from "../lib/model";
+import type { SetKind, Workout, WorkoutExercise } from "../lib/types";
 
 export interface GymStatus {
   gym: string;
@@ -32,6 +40,36 @@ export interface FriendWorkout {
   kudosCount: number;
   hasGivenKudos: boolean;
 }
+export interface FriendWorkoutSet {
+  weightKg: number;
+  reps: number;
+  durationSeconds?: number;
+  assistanceKg?: number;
+  rir: number | null;
+  warmup: boolean;
+  kind?: SetKind;
+  sides?: "both" | "left" | "right";
+}
+export interface FriendWorkoutMovement {
+  exerciseId: string;
+  name: string;
+  muscles: string[];
+  loadHint: string;
+  workingSets: number;
+  warmupSets: number;
+  tonnageKg: number;
+  bestE1rmKg: number | null;
+  sets: FriendWorkoutSet[];
+}
+export interface FriendWorkoutBreakdown {
+  workout: FriendWorkout;
+  movements: FriendWorkoutMovement[];
+}
+export interface FriendAthleteWorkouts {
+  athlete: Athlete;
+  workouts: FriendWorkout[];
+  serverTime: number;
+}
 export interface FriendsData {
   me: Athlete & { inviteCode: string };
   friends: Athlete[];
@@ -44,9 +82,15 @@ export interface FriendsData {
   serverTime: number;
 }
 
+const MUSCLE_SHORT_BY_ID = new Map<string, string>(
+  MUSCLES.map((m) => [m.id, m.short]),
+);
+const FREE_WEIGHT_LOAD_MODES = new Set(["total_external", "per_implement"]);
+
 /** Shared social rules. No synthetic athletes, presence or workout history. */
 export class FriendsService {
   static readonly gymSessionMs = 2 * 60 * 60 * 1000;
+  static readonly workoutPresenceMs = 6 * 60 * 1000;
   static readonly weeklyTarget = 3;
 
   /** Normalizes a copied code or invitation URL; never performs a network lookup. */
@@ -72,11 +116,109 @@ export class FriendsService {
     };
   }
 
+  /** Whether an athlete is currently marked as training online. */
+  static isOnline(status: Pick<GymStatus, "activeUntil">, nowMs: number): boolean {
+    return status.activeUntil > nowMs;
+  }
+
+  /** Compact live status label for friend cards from an active workout draft. */
+  static liveFocusLabel(workout: Workout): string {
+    const working = workout.exercises.flatMap((entry) =>
+      entry.sets.filter((set) => !set.warmup && set.kind !== "warmup"),
+    );
+    const done = working.filter((set) => set.done).length;
+    return working.length > 0 ? `Тренировка · ${done}/${working.length} подх.` : "Тренируется сейчас";
+  }
+
   /** Reduces a workout to completed work and supported free-weight volume. */
   static workout(workout: Workout) {
     return {
       setsCount: workingSets([workout]),
       volumeKg: volumeSummary([workout]).total,
+    };
+  }
+
+  /** Sanitizes a friend workout into an inspectable exercise/set breakdown without private notes or body mass. */
+  static workoutBreakdown(
+    workout: Workout,
+    meta: Pick<FriendWorkout, "id" | "athleteId" | "displayName" | "kudosCount" | "hasGivenKudos">,
+  ): FriendWorkoutBreakdown {
+    const summary: FriendWorkout = {
+      ...meta,
+      name: workout.name,
+      date: workout.date,
+      duration: workout.duration,
+      ...this.workout(workout),
+    };
+    const movements: FriendWorkoutMovement[] = [];
+    for (const entry of workout.exercises) {
+      const movement = this.movementBreakdown(entry);
+      if (movement) movements.push(movement);
+    }
+    return { workout: summary, movements };
+  }
+
+  private static movementBreakdown(entry: WorkoutExercise): FriendWorkoutMovement | null {
+    const completed = entry.sets.filter((set) => set.done);
+    if (!completed.length) return null;
+    const exercise = exerciseForEntry(entry);
+    const loadMode = exercise?.recording.loadMode ?? "legacy_unspecified";
+    const isTimed = exercise?.recording.type === "duration";
+    const trackTonnage = !isTimed && FREE_WEIGHT_LOAD_MODES.has(loadMode);
+    const primaryZones = exercise?.custom?.declaredZones?.length
+      ? exercise.custom.declaredZones
+      : (exercise?.primary ?? []);
+    const muscles = Array.from(
+      new Set(
+        primaryZones
+          .map((id) => MUSCLE_SHORT_BY_ID.get(id))
+          .filter((label): label is string => Boolean(label)),
+      ),
+    );
+
+    let workingSetsCount = 0;
+    let warmupSetsCount = 0;
+    let tonnageKg = 0;
+    let bestE1rmKg: number | null = null;
+    const sets: FriendWorkoutSet[] = [];
+
+    for (const set of completed) {
+      const warmup = Boolean(set.warmup || set.kind === "warmup");
+      if (warmup) {
+        warmupSetsCount += 1;
+      } else {
+        workingSetsCount += 1;
+        if (trackTonnage) {
+          tonnageKg += TrainingVolume.setLoadVolume(entry, set);
+        }
+        const e1rm = TrainingVolume.e1rm(set, entry);
+        if (e1rm !== null) {
+          bestE1rmKg = bestE1rmKg === null ? e1rm : Math.max(bestE1rmKg, e1rm);
+        }
+      }
+      const sides = set.performedSides ?? entry.performedSides;
+      sets.push({
+        weightKg: set.weight,
+        reps: set.reps,
+        ...(typeof set.durationSeconds === "number" ? { durationSeconds: set.durationSeconds } : {}),
+        ...(typeof set.assistanceKg === "number" ? { assistanceKg: set.assistanceKg } : {}),
+        rir: set.rir ?? null,
+        warmup,
+        ...(set.kind && set.kind !== "normal" ? { kind: set.kind } : {}),
+        ...(sides && sides !== "both" ? { sides } : {}),
+      });
+    }
+
+    return {
+      exerciseId: entry.exerciseId,
+      name: entryName(entry),
+      muscles,
+      loadHint: recordingNote(entry),
+      workingSets: workingSetsCount,
+      warmupSets: warmupSetsCount,
+      tonnageKg: Math.round(tonnageKg * 10) / 10,
+      bestE1rmKg: bestE1rmKg === null ? null : Math.round(bestE1rmKg * 10) / 10,
+      sets,
     };
   }
 

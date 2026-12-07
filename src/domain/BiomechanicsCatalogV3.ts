@@ -1,5 +1,5 @@
 // ============================================================================
-// TYAGA v3 — BIOMECHANICAL CATALOG (ALL 74 EXERCISES, 18+3+1 REGIONS, PURE TS)
+// TYAGA v3 — BIOMECHANICAL CATALOG (18+3+1 REGIONS, PURE TS)
 // ============================================================================
 
 export type JointZone =
@@ -180,6 +180,7 @@ export const REGION_META: Readonly<Record<HypertrophyRegionId, RegionMeta>> = {
 export const BODYWEIGHT_IDS = new Set<string>([
   "pushup",
   "pullup",
+  "dip-bodyweight",
   "body-squat",
   "crunch",
   "hanging-leg-raise",
@@ -354,6 +355,8 @@ const RAW_PROFILES: readonly RawTuple[] = [
   ["ab-roller", "core_antiext", "total_external", 0.15, [2, 1, 0, 1, 1], [1, 0, 0, 0, 0], "lengthened", 3, 8.1, 7.3, [["core_abs", 1.0], ["lats", 0.5]]],
   ["woodchopper-cable", "core_rot", "machine_stack", 0.15, [1, 0, 0, 0, 0], [0, 0, 0, 0, 0], "flat", 2, 8.8, 8.8, [["core_abs", 1.0]]],
   ["t-bar-row", "horiz_pull", "machine_stack", 0.85, [2, 0, 1, 0, 1], [1, 0, 0, 0, 0], "mid", 2, 7.6, 6.8, [["upper_back", 1.0], ["lats", 0.5], ["delt_rear", 0.5]]],
+  ["landmine-row", "horiz_pull", "machine_stack", 1.0, [2, 1, 1, 0, 0], [1, 0, 0, 0, 0], "mid", 2, 6.4, 5.4, [["lats", 1.0], ["upper_back", 0.5], ["brachialis", 0.5]]],
+  ["meadows-row", "horiz_pull", "machine_stack", 1.0, [2, 1, 1, 0, 0], [1, 0, 0, 0, 0], "lengthened", 2, 6.4, 5.4, [["upper_back", 1.0], ["delt_rear", 0.5], ["biceps_stretch", 0.5], ["brachialis", 0.5]]],
   ["hammer-row-machine", "horiz_pull", "machine_stack", 0.25, [1, 0, 1, 0, 0], [0, 0, 0, 0, 0], "lengthened", 2, 8.5, 8.5, [["lats", 1.0], ["upper_back", 0.5]]],
   ["pulldown-neutral", "vert_pull", "machine_stack", 0.15, [0, 1, 1, 0, 0], [0, 0, 0, 0, 0], "lengthened", 2, 8.6, 8.6, [["lats", 1.0], ["upper_back", 0.5], ["brachialis", 0.5]]],
   ["chest-press-machine", "horiz_press", "machine_stack", 0.15, [0, 2, 1, 0, 1], [0, 0, 0, 0, 0], "mid", 2, 8.6, 8.6, [["chest_mid_lower", 1.0], ["chest_upper", 0.5], ["triceps_lateral_medial", 0.5], ["delt_front", 0.5]]],
@@ -365,6 +368,10 @@ const RAW_PROFILES: readonly RawTuple[] = [
   ["front-squat", "knee_dom_bilat", "total_external", 1.5, [2, 1, 0, 3, 2], [1, 0, 0, 1, 0], "lengthened", 3, 5.7, 4.7, [["quads_vasti", 1.0], ["glutes_stretched", 0.5], ["spinal_erectors", 0.5]]],
   ["smith-squat", "knee_dom_bilat", "machine_stack", 0.9, [2, 0, 0, 2, 0], [0, 0, 0, 1, 0], "lengthened", 2, 7.8, 7.2, [["quads_vasti", 1.0], ["glutes_stretched", 1.0]]],
   ["pendulum-squat", "knee_dom_bilat", "machine_stack", 0.35, [1, 0, 0, 2, 0], [0, 0, 0, 1, 0], "lengthened", 3, 8.2, 7.6, [["quads_vasti", 1.0], ["glutes_stretched", 0.5]]],
+  ["dip-bodyweight", "dip_press", "total_external", 0.5, [1, 3, 1, 0, 0], [0, 1, 0, 0, 0], "lengthened", 2, 7.3, 6.6, [["chest_mid_lower", 1.0], ["delt_front", 0.5], ["triceps_lateral_medial", 1.0], ["triceps_long_head", 0.5]]],
+  ["step-up-db", "knee_dom_unilat", "per_implement", 0.5, [1, 0, 0, 2, 0], [0, 0, 0, 0, 0], "lengthened", 3, 7.3, 7.3, [["quads_vasti", 1.0], ["glutes_stretched", 1.0]]],
+  ["curl-preacher-machine", "biceps_curl", "machine_stack", 0.15, [0, 0, 1, 0, 0], [0, 0, 0, 0, 0], "mid", 2, 8.9, 8.9, [["biceps_stretch", 1.0], ["brachialis", 0.5]]],
+  ["crunch-machine", "core_flex", "machine_stack", 0.15, [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], "mid", 2, 9.3, 9.3, [["core_abs", 1.0]]],
 ];
 
 const catalogEntries: Record<string, ExerciseBiomechanicalProfile> = {};

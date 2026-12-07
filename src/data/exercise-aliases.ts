@@ -269,12 +269,26 @@ export const EXERCISE_ALIASES: Record<string, string[]> = {
   ],
   "t-bar-row": [
     "Тяга Т-грифа",
-    "Тяга Т грифа",
     "Т-гриф",
+    "Т-грифа",
+    "Т-бар",
     "Тяга Т-грифа стоя",
     "T-bar row",
-    "T-Bar Row",
     "T-bar row machine",
+  ],
+  "landmine-row": [
+    "Тяга в лендмайне двумя руками",
+    "Тяга закреплённой штанги в наклоне",
+    "Тяга Т-грифа со штангой",
+    "Тяга лендмайн",
+    "Landmine row",
+    "Bilateral landmine row",
+  ],
+  "meadows-row": [
+    "Тяга Мидоуза",
+    "Тяга лендмайна одной рукой",
+    "Meadows row",
+    "Single-arm landmine row",
   ],
   "hammer-row-machine": [
     "Тяга в хаммере",
@@ -347,5 +361,28 @@ export const EXERCISE_ALIASES: Record<string, string[]> = {
     "Присед в маятнике",
     "Pendulum squat",
     "Pendulum squat machine",
+  ],
+  "dip-bodyweight": [
+    "Брусья без веса",
+    "Отжимания на брусьях с весом тела",
+    "Bodyweight dips",
+  ],
+  "step-up-db": [
+    "Подъём на тумбу с гантелями",
+    "Зашагивания на платформу с гантелями",
+    "Степ-ап с гантелями",
+    "Dumbbell step up",
+  ],
+  "curl-preacher-machine": [
+    "Тренажёр Скотта",
+    "Бицепс в тренажёре Скотта",
+    "Сгибания на скамье Скотта в тренажёре",
+    "Selectorized preacher curl",
+  ],
+  "crunch-machine": [
+    "Тренажёр на пресс",
+    "Пресс в тренажёре",
+    "Abdominal Crunch (Machine)",
+    "Machine crunch",
   ],
 };
