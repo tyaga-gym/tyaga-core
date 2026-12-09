@@ -80,8 +80,8 @@ export function buildWeekGuide(
   options: { light?: boolean; deload?: boolean; totalWeeks?: number; version?: LaidVersion } = {},
 ): LaidWeekGuide {
   const isV3 = options.version === "v3";
-  const totalWeeks = options.totalWeeks ?? (isV3 ? LAID_V3_WEEKS : LAID_WEEKS);
   const isV2 = options.version === "v2";
+  const totalWeeks = options.totalWeeks ?? (isV3 ? LAID_V3_WEEKS : isV2 ? LAID_WEEKS + 1 : LAID_WEEKS);
 
   if (isV3) {
     const w = Math.max(1, Math.min(6, position.raw + 1)) as MesocycleWeek;
@@ -244,12 +244,12 @@ export function buildWeekGuide(
     4: {
       title: "Волна 2 · Интенсификация (круг 1/3, +2,5 % ТМ)",
       summary:
-        "Старт второй волны: рабочие проценты поднялись до 87,5 / 92,5 / 97,5 % ТМ (тяжёлая четвёрка на M и тройка на S). ТМ при необходимости уже скорректирован по твоим топ-сетам волны 1.",
+        "Старт второй волны: рабочие проценты поднялись до 87,5 / 90 / 97,5 % ТМ (тяжёлая пятёрка на M и тройка на S). ТМ при необходимости уже скорректирован по твоим топ-сетам волны 1.",
     },
     5: {
       title: "Пик объёма волны 2 · круг 2/3",
       summary:
-        "Стимул S снова на Ноги 1 и Жим 2 (97,5 % ТМ), Жим 1 идёт в 1×4 @ 92,5 % + 3×8 @ 80 %. Контролируй RIR 1,5–2 и отдых 2,5–3,5 мин — впереди активная разгрузка.",
+        "Стимул S снова на Ноги 1 и Жим 2 (97,5 % ТМ), Жим 1 идёт в 1×5 @ 90 % + 3×8 @ 80 %. Контролируй RIR 1,5–2 и отдых 2,5–3,5 мин — впереди активная разгрузка.",
     },
     6: {
       title: "Завершение интенсификации · круг 3/3",
@@ -728,7 +728,9 @@ export function formatDayDescription(plan: LaidDayPlan): string {
     return [
       `${buildWeekLabel(plan.position, labelOpts)}.`,
       `${LAID_PLAN_MARK} калибровка 1 × ${heavy.reps} ${repsWord(heavy.reps)} с запасом 2–3 повторения (RIR 2–3), затем ${work.sets} × ${work.reps} ${repsWord(work.reps)} (RIR 2).`,
-      "Подбери комфортный рабочий вес без привязки к старому 1ПМ — после 2 тренировок сможешь задать собственный максимум.",
+      plan.version === "v2" && plan.lift !== "squat"
+        ? "Подбери комфортный рабочий вес без привязки к старому 1ПМ — после полной тренировки с RIR алгоритм сам рассчитает ТМ и включит % DUP."
+        : "Подбери комфортный рабочий вес без привязки к старому 1ПМ — после 2 тренировок включится % DUP (или задай максимум вручную).",
     ].join(" ");
   }
   if (plan.prescriptionMode === "rir_range") {

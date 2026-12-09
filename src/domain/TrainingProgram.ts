@@ -324,7 +324,7 @@ export class TrainingProgram {
         }];
       }),
     };
-    return laid ? this.withLaid(built, laid, { returnPlan, accountId: options?.accountId }) : built;
+    return laid ? this.withLaid(built, laid, { returnPlan, accountId: options?.accountId, cycle: options?.cycle }) : built;
   }
   private static detrainEntrySets(
     sets: WorkoutExercise["sets"],
@@ -371,11 +371,11 @@ export class TrainingProgram {
   private withLaid(
     workout: Workout,
     plan: LaidDayPlan,
-    options?: { returnPlan?: DetrainingPlan | null; accountId?: string },
+    options?: { returnPlan?: DetrainingPlan | null; accountId?: string; cycle?: readonly Routine[] },
   ): Workout {
     const p = this.routine.periodization!;
     const day = p.day;
-    const subs = p.substitutions;
+    const subs = (options?.cycle?.length ? LaidDupPlan.cyclePeriodization(options.cycle)?.substitutions : undefined) ?? p.substitutions;
     const totalWeeks = LaidDupPlan.totalWeeks(p);
     const isV3 = p.version === "v3";
     const isV2 = p.version === "v2";
