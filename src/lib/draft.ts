@@ -1,3 +1,4 @@
+import { WorkoutIdleClock, type ClockActivity } from "../domain/WorkoutIdleClock";
 import { WorkoutUndo, type WorkoutRemoval } from "../domain/WorkoutUndo";
 import {
   exerciseForEntry,
@@ -7,12 +8,15 @@ import {
 } from "./model";
 export type Draft = {
   removals?: WorkoutRemoval[];
+  manualSetEdits?: import("../domain/ManualSetEdits").ManualSetEdit[];
   meetupId?: string;
   meetupGym?: string;
   workout: Workout;
   startedAt: number;
   editing: boolean;
   clock: { elapsedMs: number; runningSince: number | null };
+  activity?: ClockActivity;
+  idleReview?: boolean;
   restFocus?: { exerciseId: string; setId: string };
   restUntil: number | null;
   pausedRest: number | null;
@@ -36,6 +40,7 @@ export function newDraft(
     startedAt: now,
     editing,
     clock: { elapsedMs: 0, runningSince: editing ? null : now },
+    ...(editing ? {} : { activity: { at: now, elapsedMs: 0 } }),
     restUntil: null,
     pausedRest: null,
     manualDuration: editing,
@@ -47,6 +52,7 @@ const ACTIVE_GAP_LIMIT_MS = 2 * 60 * 60 * 1000;
 const ABANDONED_TAIL_MS = 60_000;
 
 export function elapsedMs(draft: Draft, now = Date.now()) {
+  if (WorkoutIdleClock.due(draft, now)) return draft.activity!.elapsedMs;
   if (draft.clock.runningSince === null) return draft.clock.elapsedMs;
   const gap = Math.max(0, now - draft.clock.runningSince);
   return (
@@ -60,6 +66,7 @@ export function checkpointDraft(
   pause = false,
 ): Draft {
   if (draft.clock.runningSince === null) return draft;
+  if (WorkoutIdleClock.due(draft, now)) return WorkoutIdleClock.pause(draft);
   const gap = Math.max(0, now - draft.clock.runningSince);
   const abandoned = gap > ACTIVE_GAP_LIMIT_MS;
   return {
@@ -71,7 +78,7 @@ export function checkpointDraft(
     },
   };
 }
-export function parseDraft(text: string | null, mode: "restore" | "handoff" = "restore"): Draft | null {
+export function parseDraft(text: string | null, mode: "restore" | "handoff" = "restore", now = Date.now()): Draft | null {
   try {
     const d = JSON.parse(text ?? "null");
     if (
@@ -113,8 +120,10 @@ export function parseDraft(text: string | null, mode: "restore" | "handoff" = "r
       return null;
     const clockValid =
       d.clock && Number.isFinite(d.clock.elapsedMs) && d.clock.elapsedMs >= 0;
-    return {
+    const parsed: Draft = {
       ...d,
+      activity: WorkoutIdleClock.valid(d.activity) ? { at: d.activity.at, elapsedMs: d.activity.elapsedMs } : undefined,
+      idleReview: d.idleReview === true && WorkoutIdleClock.valid(d.activity) && !d.editing && !d.manualDuration && !d.retro,
       removals: Array.isArray(d.removals)
         ? d.removals
             .filter((value: unknown) => WorkoutUndo.valid(value))
@@ -128,7 +137,7 @@ export function parseDraft(text: string | null, mode: "restore" | "handoff" = "r
           : undefined,
       clock: {
         elapsedMs: clockValid ? d.clock.elapsedMs : 0,
-        runningSince: mode === "handoff" && clockValid && Number.isFinite(d.clock.runningSince) ? d.clock.runningSince : null,
+        runningSince: clockValid && Number.isFinite(d.clock.runningSince) ? d.clock.runningSince : null,
       },
       restFocus:
         d.restFocus &&
@@ -144,6 +153,12 @@ export function parseDraft(text: string | null, mode: "restore" | "handoff" = "r
       claim: Number.isFinite(d.claim) ? d.claim : undefined,
       restored: mode === "restore" || d.restored === true ? true : undefined,
     };
+    if (parsed.idleReview || (mode === "restore" && WorkoutIdleClock.due(parsed, now))) return WorkoutIdleClock.pause(parsed);
+    if (mode === "restore") {
+      if (parsed.activity && parsed.clock.runningSince === null && d.restored === false) parsed.restored = false;
+      parsed.clock.runningSince = null;
+    }
+    return parsed;
   } catch {
     return null;
   }

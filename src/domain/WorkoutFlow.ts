@@ -53,9 +53,23 @@ export class WorkoutFlow {
     return explicit ?? this.positions.find(({ set }) => !set.done) ?? this.positions.at(-1);
   }
 
-  after(setId: string): { position: WorkoutSetPosition; wrapped: boolean } | undefined {
+  after(setId: string): { position: WorkoutSetPosition; wrapped: boolean; shortTransition?: true } | undefined {
     const start = this.positions.findIndex(({ set }) => set.id === setId);
     if (start < 0) return undefined;
+    const current = this.positions[start];
+    const superset = current.entry.supersetId;
+    if (superset && !current.set.warmup) {
+      const members = this.groups.filter(({ entry }) => entry.supersetId === superset);
+      const from = members.findIndex(({ entry }) => entry === current.entry);
+      for (let offset = 1; offset < members.length; offset++) {
+        const to = (from + offset) % members.length;
+        const partner = members[to].positions.find(({ set }) => !set.done && !set.warmup);
+        if (partner) {
+          // Returning to the first available member starts a new round, not a skipped row.
+          return to > from ? { position: partner, wrapped: false, shortTransition: true } : { position: partner, wrapped: false };
+        }
+      }
+    }
     for (let offset = 1; offset < this.positions.length; offset++) {
       const index = (start + offset) % this.positions.length;
       const position = this.positions[index];
