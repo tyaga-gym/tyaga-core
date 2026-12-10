@@ -3,6 +3,7 @@ import { WorkoutUndo, type WorkoutRemoval } from "../domain/WorkoutUndo";
 import {
   exerciseForEntry,
   makeWorkout,
+  normalizeWorkoutEntry,
   type Workout,
   type WorkoutExercise,
 } from "./model";
@@ -120,8 +121,13 @@ export function parseDraft(text: string | null, mode: "restore" | "handoff" = "r
       return null;
     const clockValid =
       d.clock && Number.isFinite(d.clock.elapsedMs) && d.clock.elapsedMs >= 0;
+    const normalizedExercises = (d.workout.exercises as WorkoutExercise[]).map((e) =>
+      normalizeWorkoutEntry(e),
+    );
+    const exercisesChanged = normalizedExercises.some((e, i) => e !== d.workout.exercises[i]);
     const parsed: Draft = {
       ...d,
+      ...(exercisesChanged ? { workout: { ...d.workout, exercises: normalizedExercises } } : {}),
       activity: WorkoutIdleClock.valid(d.activity) ? { at: d.activity.at, elapsedMs: d.activity.elapsedMs } : undefined,
       idleReview: d.idleReview === true && WorkoutIdleClock.valid(d.activity) && !d.editing && !d.manualDuration && !d.retro,
       removals: Array.isArray(d.removals)

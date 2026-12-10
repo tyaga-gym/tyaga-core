@@ -7,6 +7,7 @@ import {
   makeWorkout,
   makeExerciseEntry,
   makeSets,
+  normalizeWorkoutEntry,
   exerciseForEntry,
   exerciseById,
   localDate,
@@ -271,7 +272,7 @@ export class TrainingProgram {
         const shouldRaiseWeight = canIncrease && !jumpTooLarge;
         let index = 0;
         const sets = deload && cycle ? this.deloadSets(plan, cycle) : plan.sets;
-        return [{
+        return [normalizeWorkoutEntry({
           ...structuredClone(plan),
           ...(r.progression === "double"
             ? { repMin: range.min, repMax: jumpTooLarge ? Math.min(200, range.max + 2) : range.max }
@@ -321,7 +322,7 @@ export class TrainingProgram {
                 : {}),
             };
           }),
-        }];
+        }, definition)];
       }),
     };
     return laid ? this.withLaid(built, laid, { returnPlan, accountId: options?.accountId, cycle: options?.cycle }) : built;

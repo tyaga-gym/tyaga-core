@@ -12,6 +12,7 @@ import {
   EXERCISES,
   exerciseById,
   entrySpec,
+  normalizeWorkoutEntry,
 } from "./catalog";
 import {
   localDate,
@@ -175,14 +176,16 @@ export function repeatWorkout(
     ...w,
     name: original.name,
     analysisVersion: ANALYSIS_VERSION,
-    exercises: original.exercises.map((we) => ({
-      ...structuredClone(we),
-      sets: we.sets.map((s) => ({
-        ...s,
-        id: crypto.randomUUID(),
-        done: false,
-      })),
-    })),
+    exercises: original.exercises.map((we) =>
+      normalizeWorkoutEntry({
+        ...structuredClone(we),
+        sets: we.sets.map((s) => ({
+          ...s,
+          id: crypto.randomUUID(),
+          done: false,
+        })),
+      }),
+    ),
   };
 }
 export function buildBalancePlan(

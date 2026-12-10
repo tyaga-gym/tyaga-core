@@ -1,3 +1,4 @@
+import { normalizeWorkoutEntry } from "../lib/catalog";
 import type { Exercise, SetEntry, WorkoutExercise } from "../lib/types";
 import { PreviousSets } from "./PreviousSets";
 
@@ -41,7 +42,18 @@ export class ExerciseSwap {
     previousWorking: SetEntry[],
     oldExercise?: Exercise,
   ): { sets: SetEntry[]; carried: boolean } {
-    if (ExerciseSwap.sameRule(oldLoadMode, oldType, next, oldExercise)) return { sets: oldSets, carried: true };
+    if (ExerciseSwap.sameRule(oldLoadMode, oldType, next, oldExercise)) {
+      const cleaned =
+        next.recording.laterality === "unilateral" ||
+        oldSets.every((s) => s.performedSides === undefined)
+          ? oldSets
+          : oldSets.map((s) => {
+              if (s.performedSides === undefined) return s;
+              const { performedSides: _p, ...rest } = s;
+              return rest;
+            });
+      return { sets: cleaned, carried: true };
+    }
     const timed = next.recording.type === "duration";
     const assistance = next.recording.loadMode === "assisted_bodyweight";
     // Разминка настроена под вес старого упражнения: в новом её нет, остаются рабочие подходы.
@@ -62,6 +74,21 @@ export class ExerciseSwap {
       return prior ? { ...base, ...PreviousSets.patch(prior, { timed, assistance }) } : base;
     });
     return { sets, carried: false };
+  }
+
+  /** Обновляет идентификатор, версию каталога и метаданные записи (`performedSides`, `bodyMassKg`) при замене. */
+  static rename(old: WorkoutExercise, next: Exercise): WorkoutExercise {
+    const renamed: WorkoutExercise = {
+      ...old,
+      exerciseId: next.id,
+      displayNameSnapshot: next.name,
+      catalogRevision: next.catalogRevision,
+      recordingSpecRevision: next.catalogRevision,
+      muscleMappingRevision: next.catalogRevision,
+      ...(next.source || next.custom ? { externalDefinition: next } : {}),
+    };
+    if (!(next.source || next.custom)) delete renamed.externalDefinition;
+    return normalizeWorkoutEntry(renamed, next);
   }
 
   /** Поля записи, привязанные к старому упражнению (станция, профиль исполнения) при другом правиле веса не переносятся. */

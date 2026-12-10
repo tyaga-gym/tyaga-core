@@ -62,6 +62,54 @@ export function entrySpec(id: string): Omit<WorkoutExercise, "sets"> {
       : {}),
   };
 }
+
+const VALID_SIDES = new Set(["both", "left", "right"]);
+const BODYWEIGHT_LOAD_MODES = new Set(["bodyweight", "added_bodyweight", "assisted_bodyweight"]);
+
+/**
+ * Aligns `WorkoutExercise` metadata (`performedSides`, `bodyMassKg`) and set-level `performedSides` with
+ * its recording spec so swaps, legacy drafts, or template changes never fail server validation on
+ * missing/stale sides or bodyweight-only metadata. Returns the original reference untouched when clean.
+ */
+export function normalizeWorkoutEntry(
+  entry: WorkoutExercise,
+  definition = exerciseForEntry(entry),
+): WorkoutExercise {
+  if (!definition) return entry;
+  const { laterality, loadMode } = definition.recording;
+  const isUnilateral = laterality === "unilateral";
+  const allowsBodyMass = BODYWEIGHT_LOAD_MODES.has(loadMode);
+
+  const hasStaleSetSides = !isUnilateral && entry.sets.some((s) => s.performedSides !== undefined);
+  const needsDefaultSides = isUnilateral && !VALID_SIDES.has(String(entry.performedSides));
+  const needsStripSides = !isUnilateral && entry.performedSides !== undefined;
+  const needsStripMass = !allowsBodyMass && entry.bodyMassKg !== undefined;
+  if (!hasStaleSetSides && !needsDefaultSides && !needsStripSides && !needsStripMass) {
+    return entry;
+  }
+
+  const next: WorkoutExercise = {
+    ...entry,
+    ...(hasStaleSetSides
+      ? {
+          sets: entry.sets.map((s) => {
+            if (s.performedSides === undefined) return s;
+            const { performedSides: _p, ...rest } = s;
+            return rest;
+          }),
+        }
+      : {}),
+  };
+  if (needsDefaultSides) {
+    next.performedSides = "both";
+  } else if (needsStripSides) {
+    delete next.performedSides;
+  }
+  if (needsStripMass) {
+    delete next.bodyMassKg;
+  }
+  return next;
+}
 const plateLoadedRows = new Set(["t-bar-row", "landmine-row", "meadows-row"]);
 export const recordsLoadedPlates = (id: string) => plateLoadedRows.has(id);
 

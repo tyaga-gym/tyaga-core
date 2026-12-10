@@ -1,3 +1,4 @@
+import { normalizeWorkoutEntry } from "../lib/catalog";
 import { AnalyticsFacts } from "./AnalyticsFacts";
 import type { Workout, WorkoutExercise } from "../lib/types";
 export class WorkoutSession {
@@ -25,10 +26,14 @@ export class WorkoutSession {
     // Неотмеченные подходы без введённых повторов (пустые строки) в журнал не уходят: сервер требует повторы ≥ 1.
     const exercises = performed.map((e) => {
       const kept = e.sets.filter((s) => s.done || s.reps >= 1);
-      return kept.length === e.sets.length ? e : { ...e, sets: kept };
+      const trimmed = kept.length === e.sets.length ? e : { ...e, sets: kept };
+      return normalizeWorkoutEntry(trimmed);
     });
+    const unchanged =
+      exercises.length === this.workout.exercises.length &&
+      exercises.every((e, i) => e === this.workout.exercises[i]);
     return {
-      workout: exercises.length === this.workout.exercises.length && exercises.every((e, i) => e === performed[i]) ? this.workout : { ...this.workout, exercises },
+      workout: unchanged ? this.workout : { ...this.workout, exercises },
       removed: this.workout.exercises.length - exercises.length,
     };
   }
