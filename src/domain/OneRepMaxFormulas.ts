@@ -13,7 +13,7 @@ export interface E1RMInput {
   rir: number | null;
   loadMode: E1RMLoadMode;
   implementCount?: number;
-  currentBodyweightKg: number;
+  currentBodyweightKg?: number;
   assistanceKg?: number;
   isWarmup: boolean;
   e1rmEligible: boolean;
@@ -38,7 +38,7 @@ export class OneRepMaxFormulas {
 
   /**
    * Модуль 1 (v2): точный RIR-нормализованный расчёт e1RM и доверительного веса (Helms/Zourdos/Refalo).
-   * Детерминированная кусочная модель (1 / Brzycki 1..5 / Epley 5..10 / сглаженная 10..18).
+   * Непрерывная модель относительно выполненных повторов; неизвестный RIR не вменяется.
    */
   static estimateV2(input: E1RMInput): E1RMResult {
     const empty: E1RMResult = {
@@ -60,10 +60,9 @@ export class OneRepMaxFormulas {
       return empty;
     }
 
-    const bw =
-      Number.isFinite(input.currentBodyweightKg) && input.currentBodyweightKg > 0
-        ? input.currentBodyweightKg
-        : 75;
+    const bw = input.currentBodyweightKg;
+    if (["bodyweight", "added_bodyweight", "assisted_bodyweight"].includes(input.loadMode) &&
+      (bw === undefined || !Number.isFinite(bw) || bw <= 0)) return empty;
 
     let effectiveWeight: number;
     switch (input.loadMode) {
@@ -75,13 +74,13 @@ export class OneRepMaxFormulas {
         effectiveWeight = input.weight * Math.max(1, input.implementCount ?? 2);
         break;
       case "bodyweight":
-        effectiveWeight = bw;
+        effectiveWeight = bw!;
         break;
       case "added_bodyweight":
-        effectiveWeight = bw + input.weight;
+        effectiveWeight = bw! + input.weight;
         break;
       case "assisted_bodyweight":
-        effectiveWeight = Math.max(1, bw - (input.assistanceKg ?? input.weight));
+        effectiveWeight = bw! - (input.assistanceKg ?? input.weight);
         break;
       default:
         return empty;
@@ -92,31 +91,11 @@ export class OneRepMaxFormulas {
     }
 
     const isFallbackRIR = input.rir === null || !Number.isFinite(input.rir);
-    let rirAdj: number;
-    let clampedRawRir: number | null = null;
-    if (isFallbackRIR) {
-      rirAdj = input.reps <= 3 ? 0.0 : input.reps <= 10 ? 1.5 : 2.0;
-    } else {
-      clampedRawRir = Math.max(0, Math.min(6, input.rir!));
-      rirAdj = clampedRawRir <= 3 ? clampedRawRir : 3 + (clampedRawRir - 3) * 0.75;
-    }
-
+    const clampedRawRir = isFallbackRIR ? null : Math.max(0, Math.min(6, input.rir!));
+    const rirAdj = clampedRawRir === null ? 0 : clampedRawRir <= 3 ? clampedRawRir : 3 + (clampedRawRir - 3) * 0.75;
     const effectiveReps = Math.round((input.reps + rirAdj) * 100) / 100;
     const isExcludedFromTrend = effectiveReps > 18;
-
-    let rawE1rm = 0;
-    if (!isExcludedFromTrend) {
-      if (effectiveReps <= 1) {
-        rawE1rm = effectiveWeight;
-      } else if (effectiveReps <= 5) {
-        rawE1rm = effectiveWeight / (1.0278 - 0.0278 * effectiveReps);
-      } else if (effectiveReps <= 10) {
-        rawE1rm = effectiveWeight * (1 + 0.0333 * effectiveReps);
-      } else {
-        // 10 < R_tot <= 18
-        rawE1rm = effectiveWeight * (1 + 0.0333 * 10) * (1 + 0.025 * (effectiveReps - 10));
-      }
-    }
+    const rawE1rm = isExcludedFromTrend ? 0 : OneRepMaxFormulas.smoothE1rm(effectiveWeight, effectiveReps);
 
     const cBase =
       input.reps <= 6 ? 1.0 : input.reps <= 10 ? 0.85 : input.reps <= 15 ? 0.6 : 0.25;
@@ -139,6 +118,12 @@ export class OneRepMaxFormulas {
       isFallbackRIR,
       isExcludedFromTrend,
     };
+  }
+
+  /** Wathen curve normalized at one repetition (no piecewise jump). Forecast, not a measured max. */
+  static smoothE1rm(weight: number, reps: number): number {
+    const retention = (n: number) => 48.8 + 53.8 * Math.exp(-0.075 * n);
+    return weight * retention(1) / retention(Math.max(1, reps));
   }
 
   /** Эпли без округления: 1 повтор — сам вес. Не округлять здесь: аналитика сравнивает значения. */

@@ -59,6 +59,36 @@ export type Exercise = LegacyExercise & {
 };
 export type SetKind = "normal" | "warmup" | "dropset" | "myorep";
 
+export type V2RestClass = "short" | "normal" | "long";
+export type V2Rest =
+  | { source: "manual"; category: V2RestClass }
+  | { source: "measured"; sameSeconds?: number; globalSeconds?: number; warmupSeconds?: number; interveningWork?: true };
+export type V2SetTarget = { loadKg: number; reps: number; min: number; max: number; rir: number; restSeconds: number };
+export type V2SetMode = "normal" | "calibration" | "deload" | "return" | "readiness" | "adjusted";
+export type V2SetPlan = {
+  cycleId: string;
+  scheduledDate: string;
+  slot: LaidDay;
+  week: number;
+  wave: 1 | 2 | 3;
+  stimulus: "H" | "M" | "S";
+  role: "top" | "backoff" | "wave" | "aux";
+  index: number;
+  context: string;
+  tmKg?: number;
+  target: V2SetTarget;
+  effective?: V2SetTarget;
+  mode: V2SetMode;
+};
+export type V2SetLog = {
+  plan?: V2SetPlan;
+  rirSource?: "explicit";
+  suppressed?: true;
+  startedAt?: number;
+  endedAt?: number;
+  rest?: V2Rest;
+};
+
 export type SetEntry = {
   id: string;
   weight: number;
@@ -72,6 +102,7 @@ export type SetEntry = {
   distanceKm?: number;
   performedSides?: "both" | "left" | "right";
   execution?: ExecutionProfile;
+  laidV2?: V2SetLog;
 };
 export type WorkoutExercise = {
   exerciseId: string;
@@ -142,6 +173,9 @@ export type RoutineCycle = {
 export type LaidDay = "legs1" | "push1" | "pull1" | "legs2" | "push2" | "pull2";
 /** Четыре максимума (1ПМ, кг), от которых считаются веса. */
 export type LaidMaxes = { squat: number; bench: number; deadlift: number; ohp: number };
+/** Auto stages overlay, but do not replace, manual TM history. Weeks are working-week indices. */
+export type V2TmStage = { lift: keyof LaidMaxes; fromWeek: number; kg: number; evidence: string[] };
+export type V2TmAnchor = { mode: "estimated" | "tested" | "manual"; kg: number };
 /**
  * Волнообразная периодизация: общая настройка шести программ одного цикла. Недели считаются по календарю от `startMonday`
  * (понедельник первой недели), а не от первой тренировки. `maxes` действуют с недели `maxesFromWeek` (0-based),
@@ -158,6 +192,9 @@ export type RoutinePeriodization = {
   maxes: LaidMaxes;
   maxesFromWeek: number;
   earlier?: { fromWeek: number; maxes: LaidMaxes }[];
+  v2TmStages?: V2TmStage[];
+  v2TmAnchors?: Partial<Record<keyof LaidMaxes, V2TmAnchor>>;
+  v2TmResetWeeks?: Partial<Record<keyof LaidMaxes, number>>;
   /** Блок «добавлено к оригиналу»: задняя и средняя дельта, пресс. */
   extras: boolean;
   /** «Облегчённо»: вместо одного повторения — три (не по оригиналу). */

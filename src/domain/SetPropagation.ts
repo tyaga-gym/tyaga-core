@@ -28,7 +28,7 @@ export class SetPropagation {
     const byField: SetFollowers["byField"] = {};
     if (!source.done)
       sets.forEach((set, i) => {
-        if (i <= index || set.done || kindOf(set) !== kindOf(source)) return;
+        if (i <= index || set.done || set.laidV2?.startedAt || kindOf(set) !== kindOf(source)) return;
         for (const field of FIELDS)
           if (set[field] === source[field]) (byField[field] ??= []).push(set.id);
       });
@@ -45,7 +45,7 @@ export class SetPropagation {
     const snapshot = followers && followers.setId === source.id ? followers : this.followers(sets, index);
     return sets.map((set, i) => {
       if (i === index) return { ...set, ...patch };
-      if (i < index || set.done || !snapshot) return set;
+      if (i < index || set.done || set.laidV2?.startedAt || !snapshot) return set;
       const follow: Partial<SetEntry> = {};
       for (const field of FIELDS)
         if (field in patch && snapshot.byField[field]?.includes(set.id))

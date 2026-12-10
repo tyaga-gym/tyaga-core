@@ -382,8 +382,8 @@ export function buildExerciseGuidance(
     return {
       role: isLift ? "lift" : isHeavyCompoundAux(exerciseId) ? "compound-aux" : "isolation-aux",
       roleLabel: isLift ? "База · разгрузка" : "Разгрузка",
-      rirLabel: "Цель: RIR 3–4 (без отказа)",
-      rirPlaceholder: "3–4",
+      rirLabel: plan.version === "v2" ? "Цель: RIR 4–5 (без отказа)" : "Цель: RIR 3–4 (без отказа)",
+      rirPlaceholder: plan.version === "v2" ? "4–5" : "3–4",
       restSeconds: isLift ? 120 : 75,
       restLabel: isLift ? "2 мин" : "1–1,5 мин",
       detail: "Разгрузочная неделя: держи сниженный вес (включая тренажёры), половину подходов и большой запас.",
@@ -434,8 +434,8 @@ export function buildExerciseGuidance(
       roleLabel: `${plan.version === "v2" ? "DUP v2" : "База DUP"} · Волна ${plan.position.wave}${stimTag}`,
       rirLabel: waveRir,
       rirPlaceholder: plan.version === "v2" ? LAID_V2_WAVE_RIR[plan.position.wave].heavyLabel : plan.position.wave === 3 ? "1" : "1–2",
-      restSeconds: plan.version === "v2" ? (heavyDay ? 210 : 165) : heavyDay ? 240 : 180,
-      restLabel: plan.version === "v2" ? (heavyDay ? "3–3,5 мин" : "2,5–3 мин") : heavyDay ? "3–5 мин" : "3–4 мин",
+      restSeconds: plan.version === "v2" ? (plan.heavy.reps <= 3 ? 240 : 210) : heavyDay ? 240 : 180,
+      restLabel: plan.version === "v2" ? "3–4 мин" : heavyDay ? "3–5 мин" : "3–4 мин",
       detail: `Неделя ${Math.max(1, plan.position.raw + 1)}: сначала 1 тяжёлый подход (${plan.heavy.reps} повт.), затем ${plan.work.sets} откатных по ${plan.work.reps}.${bumpNote}`,
     };
   }
@@ -462,7 +462,7 @@ export function buildExerciseGuidance(
       roleLabel: added ? "Добавлено · база" : "Тяжёлая подсобка",
       rirLabel: "Цель: RIR 1–2 (RPE 8–9)",
       rirPlaceholder: "1–2",
-      restSeconds: 120,
+      restSeconds: plan.version === "v2" ? 150 : 120,
       restLabel: "2–3 мин",
       detail: "Многосуставная подсобка: не доводи до отказа, оставляй 1–2 чистых повтора в запасе, чтобы не забить ЦНС и поясницу.",
     };

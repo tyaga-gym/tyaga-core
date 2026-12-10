@@ -1,4 +1,4 @@
-import { addCalendarDays, isCalendarDate } from "../lib/calendar";
+import { addCalendarDays, daysBetween, isCalendarDate } from "../lib/calendar";
 import type { Routine, Workout } from "../lib/types";
 import { LaidDupPlan } from "./LaidDupPlan";
 
@@ -67,6 +67,23 @@ export class TrainingCalendar {
       }
     }
     return next;
+  }
+
+  /** A moved occurrence keeps its phase; don't stack it against another exposure in deload. */
+  static v2DeloadCollision(routines: readonly Routine[], routine: Routine, origin: string, destination: string, workouts: readonly Workout[]): boolean {
+    const cycle = LaidDupPlan.cycleOf([...routines], routine);
+    const p = LaidDupPlan.cyclePeriodization(cycle) ?? LaidDupPlan.periodizationOf(routine);
+    const own = LaidDupPlan.periodizationOf(routine);
+    if (p?.version !== "v2" || !own) return false;
+    const originWeek = LaidDupPlan.weekOf(p.startMonday, origin);
+    const destinationWeek = LaidDupPlan.weekOf(p.startMonday, destination);
+    if (originWeek === destinationWeek || !LaidDupPlan.isDeloadWeek(p, destinationWeek) || LaidDupPlan.isDeloadWeek(p, originWeek)) return false;
+    const movement = LaidDupPlan.dayLiftExerciseId(own.day, p.substitutions, "v2");
+    const same = cycle.filter((r) => r.periodization && LaidDupPlan.dayLiftExerciseId(r.periodization.day, p.substitutions, "v2") === movement);
+    if (workouts.some((w) => Math.abs(daysBetween(w.date, destination)) < 2 && same.some((r) => r.id === w.routineId) &&
+      (w.programDate ?? w.date) !== origin && w.exercises.some((e) => e.exerciseId === movement && e.sets.some((s) => s.done && !s.warmup)))) return true;
+    return [-1, 0, 1].some((d) => this.onDate(same, addCalendarDays(destination, d)).some((s) =>
+      (s.routine.id !== routine.id || s.originalDate !== origin) && !this.completed(s, workouts)));
   }
 
   /** Update one occurrence: null skips it, undefined (or its original day) restores it. */

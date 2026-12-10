@@ -5,13 +5,7 @@ import { BodyMeasurementsStore, type BodyMeasurementEntry } from "./BodyMeasurem
 import { DELOAD_PRESETS, type DeloadMode } from "./DeloadEngine";
 import { DeloadPlan, type DeloadPlanRecord } from "./DeloadPlan";
 import { ExerciseNotesStore } from "./ExerciseNotesStore";
-import {
-  DEFAULT_GYM_INVENTORY,
-  GymInventoryStore,
-  type GymBarWeight,
-  type GymInventory,
-  type GymMinPlate,
-} from "./GymInventory";
+import { GymInventoryStore, type GymInventory } from "./GymInventory";
 import { JointPainStore, type JointPainLog } from "./JointGuardEngine";
 import type { BiologicalSex } from "./StrengthForecast";
 import type { BigLiftId } from "./StrengthTotal";
@@ -72,14 +66,6 @@ type StorageLike = Pick<Storage, "getItem" | "setItem"> & { removeItem?: (key: s
 
 function defaultStorage(): StorageLike | null {
   return typeof localStorage === "undefined" ? null : localStorage;
-}
-
-function normalizeBar(v: unknown): GymBarWeight {
-  return v === 15 || v === 10 ? v : DEFAULT_GYM_INVENTORY.barWeightKg;
-}
-
-function normalizeMinPlate(v: unknown): GymMinPlate {
-  return v === 2.5 ? 2.5 : DEFAULT_GYM_INVENTORY.minPlateKg;
 }
 
 function normalizeSupplement(raw: unknown): UserSupplement | null {
@@ -143,10 +129,7 @@ export class UserPreferences {
     const rawInv = v.gymInventory && typeof v.gymInventory === "object" && !Array.isArray(v.gymInventory)
       ? (v.gymInventory as Record<string, unknown>)
       : {};
-    const gymInventory: GymInventory = {
-      barWeightKg: normalizeBar(rawInv.barWeightKg),
-      minPlateKg: normalizeMinPlate(rawInv.minPlateKg),
-    };
+    const gymInventory = GymInventoryStore.normalize(rawInv);
 
     const exerciseNotes: Record<string, string> = {};
     if (v.exerciseNotes && typeof v.exerciseNotes === "object" && !Array.isArray(v.exerciseNotes)) {

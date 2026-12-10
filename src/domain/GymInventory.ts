@@ -2,11 +2,13 @@ import { PlateLoadingCalculator } from "./PlateLoadingCalculator";
 import { DecimalInput } from "./DecimalInput";
 
 export type GymBarWeight = 20 | 15 | 10;
-export type GymMinPlate = 1.25 | 2.5;
+export type GymMinPlate = 0.5 | 0.625 | 1.25 | 2.5;
 
 export interface GymInventory {
   barWeightKg: GymBarWeight;
   minPlateKg: GymMinPlate;
+  dumbbellStepsKg?: number[];
+  stackStepKg?: number;
 }
 
 export const GYM_BAR_OPTIONS: readonly { value: GymBarWeight; label: string; short: string }[] = [
@@ -16,6 +18,8 @@ export const GYM_BAR_OPTIONS: readonly { value: GymBarWeight; label: string; sho
 ];
 
 export const GYM_MIN_PLATE_OPTIONS: readonly { value: GymMinPlate; label: string }[] = [
+  { value: 0.5, label: "0,5 кг (шаг 1 кг)" },
+  { value: 0.625, label: "0,625 кг (шаг 1,25 кг)" },
   { value: 1.25, label: "1,25 кг (шаг 2,5 кг)" },
   { value: 2.5, label: "2,5 кг (шаг 5 кг)" },
 ];
@@ -39,7 +43,7 @@ function normalizeBar(v: unknown): GymBarWeight {
 }
 
 function normalizeMinPlate(v: unknown): GymMinPlate {
-  return v === 2.5 ? 2.5 : 1.25;
+  return v === 0.5 || v === 0.625 || v === 2.5 ? v : 1.25;
 }
 
 /** Локальные настройки инвентаря зала: стандартный вес грифа и минимальный блин. */
@@ -71,6 +75,17 @@ export class GymInventoryStore {
     };
   }
 
+  static normalize(raw: Partial<Record<keyof GymInventory, unknown>> = {}): GymInventory {
+    const rack = Array.isArray(raw.dumbbellStepsKg) ? [...new Set(raw.dumbbellStepsKg.slice(0, 60).filter((value): value is number =>
+      typeof value === "number" && Number.isFinite(value) && value >= 0.25 && value <= 200))].sort((a, b) => a - b) : [];
+    const stack = raw.stackStepKg;
+    return {
+      barWeightKg: normalizeBar(raw.barWeightKg), minPlateKg: normalizeMinPlate(raw.minPlateKg),
+      ...(rack.length ? { dumbbellStepsKg: rack } : {}),
+      ...(typeof stack === "number" && Number.isFinite(stack) && stack >= 0.5 && stack <= 50 ? { stackStepKg: stack } : {}),
+    };
+  }
+
   static read(
     accountOrStorage?: string | StorageLike | null,
     maybeStorage?: StorageLike | null,
@@ -84,10 +99,7 @@ export class GymInventoryStore {
         (scopedKey !== STORAGE_KEY ? storage.getItem(STORAGE_KEY) : null);
       if (!raw) return { ...DEFAULT_GYM_INVENTORY };
       const parsed = JSON.parse(raw) as Partial<GymInventory>;
-      return {
-        barWeightKg: normalizeBar(parsed?.barWeightKg),
-        minPlateKg: normalizeMinPlate(parsed?.minPlateKg),
-      };
+      return this.normalize(parsed ?? {});
     } catch {
       return { ...DEFAULT_GYM_INVENTORY };
     }
@@ -99,10 +111,7 @@ export class GymInventoryStore {
     maybeStorage?: StorageLike | null,
   ): GymInventory {
     const { accountId, storage } = this.resolveArgs(accountOrStorage, maybeStorage);
-    const clean: GymInventory = {
-      barWeightKg: normalizeBar(next.barWeightKg),
-      minPlateKg: normalizeMinPlate(next.minPlateKg),
-    };
+    const clean = this.normalize(next);
     try {
       storage?.setItem(this.storageKey(accountId), JSON.stringify(clean));
       if (typeof window !== "undefined") {
@@ -115,7 +124,7 @@ export class GymInventoryStore {
   }
 
   static allowedPlateWeights(inv: GymInventory = GymInventoryStore.read()): number[] {
-    return ALL_PLATES.filter((w) => w >= inv.minPlateKg);
+    return [...new Set([...ALL_PLATES, inv.minPlateKg])].filter((w) => Number.isInteger(w / inv.minPlateKg));
   }
 
   static formatPlatesForBar(
@@ -135,7 +144,7 @@ export class GymInventoryStore {
     for (const p of calc.plates) counts.set(p, (counts.get(p) ?? 0) + 1);
     const parts: string[] = [];
     for (const [w, n] of counts) {
-      const wStr = DecimalInput.format(w);
+      const wStr = String(w).replace(".", ",");
       parts.push(n > 1 ? `${n}×${wStr}` : wStr);
     }
     const remNote = calc.remainder >= 0.5 ? ` (≈${DecimalInput.format(calc.actualLoaded)} кг)` : "";

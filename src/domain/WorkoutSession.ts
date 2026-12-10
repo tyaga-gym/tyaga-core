@@ -51,6 +51,10 @@ export class WorkoutSession {
       revision: 0,
       createdAt: new Date().toISOString(),
       name: `${this.workout.name} (копия)`.slice(0, 120),
+      exercises: this.workout.exercises.map((e) => ({
+        ...e,
+        sets: e.sets.map(({ laidV2: _laidV2, ...s }) => ({ ...s, id: crypto.randomUUID() })),
+      })),
     };
   }
 }

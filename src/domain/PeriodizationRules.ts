@@ -12,6 +12,9 @@ const KEYS = [
   "maxes",
   "maxesFromWeek",
   "earlier",
+  "v2TmStages",
+  "v2TmAnchors",
+  "v2TmResetWeeks",
   "extras",
   "light",
   "substitutions",
@@ -109,7 +112,7 @@ export class PeriodizationRules {
     let autoEscalate: boolean | undefined;
     if (p.autoEscalate !== undefined) {
       if (typeof p.autoEscalate !== "boolean") return fail("Проверь настройку автообновления максимумов");
-      if (p.autoEscalate) autoEscalate = true;
+      if (p.autoEscalate || version === "v2") autoEscalate = p.autoEscalate;
     }
     let weekMode: "calendar" | "rolling" | undefined;
     if (p.weekMode !== undefined) {
@@ -128,6 +131,41 @@ export class PeriodizationRules {
       if (seen.size > 0) deloadWeeks = [...seen].sort((a, b) => a - b);
       else if (version === "v3") deloadWeeks = [];
     }
+    const v2TmStages: NonNullable<RoutinePeriodization["v2TmStages"]> = [];
+    const v2TmAnchors: NonNullable<RoutinePeriodization["v2TmAnchors"]> = {};
+    const v2TmResetWeeks: NonNullable<RoutinePeriodization["v2TmResetWeeks"]> = {};
+    if (p.v2TmStages !== undefined) {
+      if (version !== "v2" || !Array.isArray(p.v2TmStages) || p.v2TmStages.length > 36) return fail("Проверь стадии ТМ");
+      const keys = new Set<string>();
+      for (const stage of p.v2TmStages) {
+        if (!plain(stage)) return fail("Проверь стадии ТМ");
+        const lift = LIFTS.find((l) => l === stage.lift);
+        if (!lift || !whole(stage.fromWeek, 0, 8) || typeof stage.kg !== "number" || !Number.isFinite(stage.kg) || stage.kg < 1 || stage.kg > 500 || !Array.isArray(stage.evidence) || stage.evidence.length !== 2 || !stage.evidence.every((id: unknown) => typeof id === "string" && id.length > 0 && id.length <= 161) || new Set(stage.evidence).size !== 2) return fail("Проверь данные стадии ТМ");
+        const key = `${lift}:${stage.fromWeek}`;
+        if (keys.has(key)) return fail("Повтор стадии ТМ");
+        keys.add(key);
+        v2TmStages.push({ lift, fromWeek: stage.fromWeek, kg: stage.kg, evidence: stage.evidence as string[] });
+      }
+      v2TmStages.sort((a, b) => a.fromWeek - b.fromWeek || a.lift.localeCompare(b.lift));
+    }
+    if (p.v2TmAnchors !== undefined) {
+      if (version !== "v2" || !plain(p.v2TmAnchors) || Object.keys(p.v2TmAnchors).some((key) => !LIFTS.some((l) => l === key))) return fail("Проверь источники ТМ");
+      for (const l of LIFTS) {
+        const a = p.v2TmAnchors[l];
+        if (a === undefined) continue;
+        if (!plain(a) || (a.mode !== "tested" && a.mode !== "estimated" && a.mode !== "manual") || typeof a.kg !== "number" || !Number.isFinite(a.kg) || a.kg < 1 || a.kg > 500) return fail("Проверь исходный максимум");
+        v2TmAnchors[l] = { mode: a.mode, kg: a.kg };
+      }
+    }
+    if (p.v2TmResetWeeks !== undefined) {
+      if (version !== "v2" || !plain(p.v2TmResetWeeks) || Object.keys(p.v2TmResetWeeks).some((key) => !LIFTS.some((l) => l === key))) return fail("Проверь неделю ручного ТМ");
+      for (const l of LIFTS) {
+        const week = p.v2TmResetWeeks[l];
+        if (week === undefined) continue;
+        if (!whole(week, 0, 9)) return fail("Проверь неделю ручного ТМ");
+        v2TmResetWeeks[l] = week;
+      }
+    }
     return {
       ok: true,
       value: {
@@ -144,7 +182,10 @@ export class PeriodizationRules {
         ...(substitutions ? { substitutions } : {}),
         ...(calibrationLifts ? { calibrationLifts } : {}),
         ...(painFlags ? { painFlags } : {}),
-        ...(autoEscalate ? { autoEscalate } : {}),
+        ...(autoEscalate !== undefined ? { autoEscalate } : {}),
+        ...(v2TmStages.length ? { v2TmStages } : {}),
+        ...(Object.keys(v2TmAnchors).length ? { v2TmAnchors } : {}),
+        ...(Object.keys(v2TmResetWeeks).length ? { v2TmResetWeeks } : {}),
         ...(weekMode ? { weekMode } : {}),
         ...(deloadWeeks ? { deloadWeeks } : {}),
       },

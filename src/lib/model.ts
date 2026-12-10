@@ -179,7 +179,7 @@ export function repeatWorkout(
     exercises: original.exercises.map((we) =>
       normalizeWorkoutEntry({
         ...structuredClone(we),
-        sets: we.sets.map((s) => ({
+        sets: we.sets.map(({ laidV2: _laidV2, ...s }) => ({
           ...s,
           id: crypto.randomUUID(),
           done: false,

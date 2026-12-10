@@ -1,3 +1,4 @@
+import { LaidV2Log } from "./LaidV2Log";
 import { addCalendarDays, localDate } from "../lib/calendar";
 import type { Muscle, Routine, Workout } from "../lib/types";
 import { AdaptiveNutritionEngine, NutritionStore } from "./AdaptiveNutritionEngine";
@@ -885,19 +886,20 @@ export class SmartCoach {
           let rirN = 0;
           const repsList: number[] = [];
           for (const s of e.sets) {
-            if (!s.done || s.warmup) continue;
+            if (!LaidV2Log.working(e, s)) continue;
             repsList.push(s.reps);
-            if (s.rir !== null) {
-              rirSum += s.rir;
+            const actualRir = s.laidV2 ? LaidV2Log.actualRir(s) : s.rir;
+            if (actualRir !== null) {
+              rirSum += actualRir;
               rirN++;
             }
             const est = OneRepMaxFormulas.estimateV2({
               weight: s.weight,
               reps: s.reps,
-              rir: s.rir,
+              rir: actualRir,
               loadMode: def.recording.loadMode,
               implementCount: def.recording.implementCount,
-              currentBodyweightKg: e.bodyMassKg ?? currentBodyweightKg,
+              currentBodyweightKg: e.bodyMassKg,
               assistanceKg: s.assistanceKg,
               isWarmup: s.warmup,
               e1rmEligible: def.recording.e1rmEligible,

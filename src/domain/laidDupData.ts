@@ -110,6 +110,8 @@ export type LaidCycleSummary = {
 
 /** Автоматическое обновление максимумов: какие лифты и на сколько выросли, с какой недели действует. */
 export type LaidAutoUpdate = {
+  calendarWeek?: number;
+  v2TmStages?: import("../lib/types").V2TmStage[];
   maxes: LaidMaxes;
   applied: { lift: LaidLift; from: number; estimate: number; to: number }[];
   fromWeek: number;
@@ -665,7 +667,7 @@ export const LAID_V2_SUMMARY_BULLETS: readonly { title: string; detail: string }
 export const LAID_TRAINING_MAX_FACTOR = 0.925;
 export const LAID_PLAN_MARK = "Тяжёлый подход:";
 export const LAID_REST_SUMMARY = "База 3–5 мин · тяжёлая подсобка 2–3 мин · тренажёры/изоляция 1–1,5 мин";
-export const LAID_V2_REST_SUMMARY = "База 2,5–3,5 мин · подсобка 2–2,5 мин · изоляция 75–90 с";
+export const LAID_V2_REST_SUMMARY = "База 3–4 мин · подсобка 2–3 мин · изоляция 75–90 с";
 export const LAID_NOTICE = "Веса восстановлены по опубликованной таблице и округлены; официальный калькулятор может дать другие числа.";
 export const LAID_AUTO_NOTICE = "Максимумы обновляются автоматически, когда оценка 1ПМ по свежим подходам выше действующей на 5 %.";
 export const LAID_LOAD_NOTICE = "Шесть тренировок в неделю и тяжёлые подходы — вводи осторожный тренировочный максимум (90–95 % от реального 1ПМ).";

@@ -1,3 +1,4 @@
+import { LaidV2Log } from "./LaidV2Log";
 import { AnalyticsFacts } from "./AnalyticsFacts";
 import { ExecutionIdentity } from "./ExecutionIdentity";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
@@ -417,12 +418,16 @@ export class DeloadEngine {
           ? Math.max(assistance, Math.min(assistedLoad, assistance + Math.max(0, assistedLoad - assistance) * (1 - config.intensityMultiplier)))
           : s.assistanceKg;
 
+        const planned = s.laidV2?.plan ? LaidV2Log.mod(e, s, {
+          loadKg: spec?.loadMode === "assisted_bodyweight" ? scaledAssistance ?? 0 : scaledWeight,
+          rir: config.targetRir, restSeconds: s.laidV2.plan.role === "top" || s.laidV2.plan.role === "backoff" ? 120 : 75,
+        }, "deload") : s;
         return {
-          ...s,
+          ...planned,
           id: `deload-set-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
           weight: scaledWeight,
           ...(scaledAssistance !== undefined ? { assistanceKg: scaledAssistance } : {}),
-          rir: spec?.type === "duration" ? null : config.targetRir,
+          rir: s.laidV2?.plan || spec?.type === "duration" ? null : config.targetRir,
           done: false,
         };
       });
@@ -476,7 +481,7 @@ export class DeloadEngine {
     const today = options.today ?? localDate(now, timeZone);
     const isLongLimbed = options.isLongLimbed === true;
     const energyStatus: EnergyStatus = options.energyStatus ?? "unknown";
-    const currentBodyweightKg = options.currentBodyweightKg ?? 75;
+
     const painFlagsCount = options.painFlagsCount ?? 0;
     const corePainRepeated = options.corePainRepeated === true;
 
@@ -585,13 +590,15 @@ export class DeloadEngine {
           const def = exerciseForEntry(e);
           if (!def?.recording.e1rmEligible) continue;
           for (const s of e.sets) {
+            if (!LaidV2Log.working(e, s)) continue;
             const est = OneRepMaxFormulas.estimateV2({
               weight: s.weight,
               reps: s.reps,
-              rir: s.rir,
+              rir: s.laidV2 ? LaidV2Log.actualRir(s) : s.rir,
               loadMode: def.recording.loadMode,
               implementCount: def.recording.implementCount,
-              currentBodyweightKg: e.bodyMassKg ?? currentBodyweightKg,
+              currentBodyweightKg: e.bodyMassKg,
+              assistanceKg: s.assistanceKg,
               isWarmup: s.warmup,
               e1rmEligible: true,
             });

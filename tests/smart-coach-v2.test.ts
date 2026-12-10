@@ -1,3 +1,4 @@
+import { TrainingProgram } from "../src/domain/TrainingProgram";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { OneRepMaxFormulas } from "../src/domain/OneRepMaxFormulas";
@@ -47,7 +48,7 @@ function makeDoneSession(
 }
 
 // 1. e1rm_null_rir_fallback
-test("1. e1rm_null_rir_fallback: weight=100, reps=5, rir=null -> RIR_eff=1.5, R_tot=6.5 (Epley), confidence=0.45", () => {
+test("1. e1rm_null_rir_fallback: weight=100, reps=5, rir=null -> no invented reserve, low confidence", () => {
   const res = OneRepMaxFormulas.estimateV2({
     weight: 100,
     reps: 5,
@@ -59,8 +60,8 @@ test("1. e1rm_null_rir_fallback: weight=100, reps=5, rir=null -> RIR_eff=1.5, R_
   });
   assert.equal(res.isFallbackRIR, true);
   assert.equal(res.isExcludedFromTrend, false);
-  assert.equal(res.effectiveReps, 6.5);
-  assert.equal(res.e1rm, Math.round(100 * (1 + 0.0333 * 6.5) * 10) / 10);
+  assert.equal(res.effectiveReps, 5);
+  assert.equal(res.e1rm, OneRepMaxFormulas.round(OneRepMaxFormulas.smoothE1rm(100, 5)));
   assert.equal(res.confidence, 0.45);
 });
 
@@ -406,25 +407,18 @@ test("13. laid_v2_tm_autoreg_hysteresis: 1 easy DUP v2 bench top set holds, 2 co
     startMonday: "2026-11-02",
   });
   const first = cycle[0].periodization!;
-  const w1Plan = LaidDupPlan.day("push1", 0, first.maxes, { version: "v2", light: false });
-  const w2Plan = LaidDupPlan.day("push1", 1, first.maxes, { version: "v2", light: false });
-
-  // 1st easy top set (+2 reps above planned at RIR 3) -> still pending (hysteresis)
-  const s1 = makeDoneSession("dup-b1", "2026-11-03", [
-    {
-      exerciseId: "bench",
-      sets: [{ weight: w1Plan.heavy.weightKg, reps: w1Plan.heavy.reps + 2, rir: 3 }],
-    },
-  ]);
+  const push1 = cycle.find((r) => r.periodization?.day === "push1")!;
+  const easy = (date: string) => {
+    const w = new TrainingProgram(push1).start([], "UTC", date);
+    const e = w.exercises[0], set = e.sets[0];
+    const plan = set.laidV2!.plan!;
+    return { ...w, exercises: [{ ...e, sets: [{ ...set, reps: set.reps + 2, done: true, rir: 3,
+      laidV2: { ...set.laidV2, startedAt: 1000, endedAt: 2000, rirSource: "explicit" as const,
+        rest: { source: "measured" as const, warmupSeconds: plan.target.restSeconds } },
+    }] }] };
+  };
+  const s1 = easy("2026-11-03"), s2 = easy("2026-11-10");
   assert.equal(LaidDupPlan.tmAutoregSuggestions(first, [s1], "2026-11-12").length, 0);
-
-  // 2nd consecutive easy top set -> triggers TM bump
-  const s2 = makeDoneSession("dup-b2", "2026-11-10", [
-    {
-      exerciseId: "bench",
-      sets: [{ weight: w2Plan.heavy.weightKg, reps: w2Plan.heavy.reps + 2, rir: 3 }],
-    },
-  ]);
   const suggestions = LaidDupPlan.tmAutoregSuggestions(first, [s1, s2], "2026-11-12");
   assert.equal(suggestions.length, 1);
   assert.equal(suggestions[0].lift, "bench");

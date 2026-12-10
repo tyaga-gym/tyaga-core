@@ -1,3 +1,7 @@
+import { JointGuardEngine, JointPainStore } from "./JointGuardEngine";
+import { LaidV2Log } from "./LaidV2Log";
+import { LaidV2Progression } from "./LaidV2Progression";
+import { LAID_V2_WAVE_RIR } from "./laidDupData";
 import { DeloadEngine } from "./DeloadEngine";
 import { GymInventoryStore } from "./GymInventory";
 import { ProgressionEngine, toProgressionInventory, type DetrainingPlan, type ProgressionInventory } from "./ProgressionEngine";
@@ -19,6 +23,7 @@ import type {
   Muscle,
   Routine,
   RoutineCycle,
+  V2SetMode,
   Workout,
   WorkoutExercise,
 } from "../lib/types";
@@ -200,6 +205,7 @@ export class TrainingProgram {
       accountId?: string;
       longLevers?: boolean;
       manualDeload?: boolean;
+      bodyMassKg?: number;
     },
   ): Workout {
     const r = this.routine;
@@ -221,6 +227,10 @@ export class TrainingProgram {
           }).plan
         : null;
     const cycle = laid ? undefined : r.cycle;
+    const v2 = laid?.version === "v2" ? r.periodization : undefined;
+    const referenceHistory = v2 ? history.filter((w) => w.routineId === r.id &&
+      (w.programDate ?? w.date) < phaseDate && LaidV2Progression.regular(w)) : history;
+    const slotHistory = new Map(v2 ? r.exercises.map((e) => [e.exerciseId, LaidV2Progression.lastSlotSets(history, e, v2.cycleId, v2.day, phaseDate, today)]) : []);
     const deload = !laid && this.isDeload(history, phaseDate);
     const built: Workout = {
       ...workout,
@@ -247,13 +257,17 @@ export class TrainingProgram {
         if (!definition) return [];
         const range = this.range(plan);
         const previous = this.reference(
-          history,
+          referenceHistory,
           plan,
           !!cycle,
           today,
           timeZone,
         );
-        const work = previous?.sets.filter((s) => !s.warmup && s.done) ?? [];
+        const refs = slotHistory.get(plan.exerciseId);
+        const work = refs?.length ? refs : previous?.sets.filter((s) => !s.warmup && s.done && (!v2 ||
+          LaidV2Log.working(previous, s) && LaidV2Log.context(previous, s) === LaidV2Log.context(plan) &&
+          !s.laidV2?.suppressed && (!s.laidV2?.plan || s.laidV2.plan.cycleId === v2.cycleId && s.laidV2.plan.slot === v2.day &&
+            ["normal", "calibration"].includes(s.laidV2.plan.mode)))) ?? [];
         const plannedCount = plan.sets.filter((s) => !s.warmup).length;
         const progressive = definition.catalogRevision !== 1;
         const canIncrease =
@@ -274,6 +288,7 @@ export class TrainingProgram {
         const sets = deload && cycle ? this.deloadSets(plan, cycle) : plan.sets;
         return [normalizeWorkoutEntry({
           ...structuredClone(plan),
+          ...(v2 && options?.bodyMassKg !== undefined && ["bodyweight", "added_bodyweight", "assisted_bodyweight"].includes(definition.recording.loadMode) ? { bodyMassKg: options.bodyMassKg } : {}),
           ...(r.progression === "double"
             ? { repMin: range.min, repMax: jumpTooLarge ? Math.min(200, range.max + 2) : range.max }
             : !work.length && plan.repMin === undefined && plan.sets.some((s) => !s.warmup && s.reps > 0)
@@ -286,8 +301,10 @@ export class TrainingProgram {
               : r.progression === "double" && progressive && jumpTooLarge
                 ? `Шаг +${r.incrementKg} кг — это +${Math.round(relativeJump * 100)}% от ${work[0].weight} кг (слишком резкий скачок). Сначала добавь 1–2 повторения с тем же весом или возьми меньший шаг.`
                 : undefined,
-          sets: sets.map((s) => {
-            const ref = s.warmup ? undefined : (work[index++] ?? work.at(-1));
+          sets: sets.map(({ laidV2: _laidV2, ...s }) => {
+            const idx = s.warmup ? -1 : index++;
+            const ref = idx < 0 ? undefined : refs?.length
+              ? refs.find((candidate) => candidate.laidV2?.plan?.index === idx) : (work[idx] ?? work.at(-1));
             const raised =
               shouldRaiseWeight && !s.warmup
                 ? work[0].weight + r.incrementKg
@@ -325,17 +342,20 @@ export class TrainingProgram {
         }, definition)];
       }),
     };
-    return laid ? this.withLaid(built, laid, { returnPlan, accountId: options?.accountId, cycle: options?.cycle }) : built;
+    return laid ? this.withLaid(built, laid, {
+      returnPlan, accountId: options?.accountId, cycle: options?.cycle, phaseDate,
+      slotHistory, manualDeload: options?.manualDeload,
+    }) : built;
   }
   private static detrainEntrySets(
     sets: WorkoutExercise["sets"],
     def: ReturnType<typeof exerciseForEntry>,
     detrainPlan: DetrainingPlan,
     inv: ProgressionInventory,
+    entry?: WorkoutExercise,
   ): WorkoutExercise["sets"] {
     const loadMode = def?.recording.loadMode ?? "total_external";
-    const scalableWeight =
-      loadMode !== "bodyweight" && loadMode !== "assisted_bodyweight" && def?.recording.type !== "duration";
+    const scalableWeight = loadMode !== "bodyweight" && loadMode !== "assisted_bodyweight" && def?.recording.type !== "duration";
     const working = sets.filter((s) => !s.warmup);
     if (!working.length) return sets;
     const keepCount = ProgressionEngine.applyDetrainingPlanToSet(
@@ -362,7 +382,11 @@ export class TrainingProgram {
               ? rirFloor
               : Math.max(s.rir, rirFloor)
             : s.rir;
-        return { ...s, weight: nextWeight, rir: nextRir };
+        const suggested = { ...s, weight: nextWeight, rir: nextRir };
+        if (entry && loadMode === "assisted_bodyweight") {
+          return LaidV2Log.withLoad(entry, suggested, LaidV2Progression.comfortLoad(entry, s, detrainPlan.weightMultiplier, inv));
+        }
+        return suggested;
       });
   }
   /**
@@ -372,7 +396,7 @@ export class TrainingProgram {
   private withLaid(
     workout: Workout,
     plan: LaidDayPlan,
-    options?: { returnPlan?: DetrainingPlan | null; accountId?: string; cycle?: readonly Routine[] },
+    options: { returnPlan?: DetrainingPlan | null; accountId?: string; cycle?: readonly Routine[]; phaseDate: string; slotHistory: Map<string, WorkoutExercise["sets"]>; manualDeload?: boolean },
   ): Workout {
     const p = this.routine.periodization!;
     const day = p.day;
@@ -382,6 +406,10 @@ export class TrainingProgram {
     const isV2 = p.version === "v2";
     const detrainPlan = isV2 && !plan.isDeload && options?.returnPlan?.active ? options.returnPlan : null;
     const inv = toProgressionInventory(GymInventoryStore.read(options?.accountId));
+    const painNow = Date.parse(`${workout.date}T12:00:00Z`);
+    const painLogs = isV2 ? JointPainStore.read(undefined, painNow, options.accountId) : [];
+    const guard = painLogs.length ? new JointGuardEngine() : null;
+    const restrained = (exerciseId: string) => !!guard && guard.evaluateExerciseSafety(exerciseId, painLogs, false, painNow).action !== "allow";
     const detrainPct = detrainPlan?.active ? Math.round((1 - detrainPlan.weightMultiplier) * 100) : 0;
     const week = LaidDupPlan.weekLabel(plan.position, { isDeload: plan.isDeload, totalWeeks, version: p.version });
     const notesParts = [
@@ -402,7 +430,7 @@ export class TrainingProgram {
           ]
         : []),
     ].filter(Boolean);
-    return {
+    const prescribed: Workout = {
       ...workout,
       notes: notesParts.join("\n\n"),
       exercises: workout.exercises.map((entry) => {
@@ -417,14 +445,19 @@ export class TrainingProgram {
                   version: p.version,
                   isPull2Lift: true,
                   pull2Range: { min: plan.heavy.reps, max: plan.work.reps },
-                  previousSets: entry.sets,
+                  previousSets: options.slotHistory.get(entry.exerciseId) ?? [],
+                  allowProgress: !detrainPlan?.active && !options.manualDeload && !restrained(entry.exerciseId),
                   inv,
                 })
               : null;
-          const rawSets = adaptedPull2 ? adaptedPull2.sets : LaidDupPlan.liftSets(plan);
-          const sets = detrainPlan?.active
-            ? TrainingProgram.detrainEntrySets(rawSets, exerciseForEntry(entry), detrainPlan, inv)
-            : rawSets;
+          const rawSets = adaptedPull2 ? adaptedPull2.sets : LaidDupPlan.liftSets(plan).map((s, i) => {
+            if (!isV2 || plan.prescriptionMode === "percent_1rm") return s;
+            const old = entry.sets.filter((x) => !x.warmup)[i];
+            if (!old) return s;
+            const load = LaidV2Log.load(entry, old);
+            return LaidV2Log.withLoad(entry, s, plan.isDeload ? LaidV2Progression.comfortLoad(entry, old, 0.85, inv) : load);
+          });
+          const sets = rawSets;
           const baseNote = [LaidDupPlan.describe(plan), adaptedPull2?.note].filter(Boolean).join(" ");
           const progressionNote = detrainPlan?.active
             ? `${baseNote}\n${detrainPlan.label} (${detrainPlan.gapDays} дн. паузы): −${detrainPct}% веса, ${sets.length} подх., RIR ≥ ${detrainPlan.rirFloor}.`
@@ -452,7 +485,9 @@ export class TrainingProgram {
                 ? s
                 : {
                     ...s,
-                    weight: scalableWeight && s.weight > 0 ? Math.round(s.weight * factor * 2) / 2 : s.weight,
+                    ...(isV2 ? LaidV2Log.withLoad(entry, s, LaidV2Progression.comfortLoad(entry, s, factor, inv)) : {
+                      weight: scalableWeight && s.weight > 0 ? Math.round(s.weight * factor * 2) / 2 : s.weight,
+                    }),
                     rir: isV2 ? 5 : 4,
                   },
             );
@@ -473,12 +508,11 @@ export class TrainingProgram {
           inWave: plan.position.inWave,
           subs,
           version: p.version,
-          previousSets: entry.sets,
+          previousSets: options.slotHistory.get(entry.exerciseId) ?? [],
+          allowProgress: !detrainPlan?.active && !options.manualDeload && !restrained(entry.exerciseId),
           inv,
         });
-        const sets = detrainPlan?.active
-          ? TrainingProgram.detrainEntrySets(adaptedAux.sets, exerciseForEntry(entry), detrainPlan, inv)
-          : adaptedAux.sets;
+        const sets = adaptedAux.sets;
         if (reps !== null) {
           return {
             ...entry,
@@ -505,7 +539,70 @@ export class TrainingProgram {
         };
       }),
     };
+    if (!isV2 || !plan.stimulus) return prescribed;
+    const stimulus = plan.stimulus;
+    const waveRir = LAID_V2_WAVE_RIR[plan.position.wave];
+    return {
+      ...prescribed,
+      exercises: prescribed.exercises.map((entry) => {
+        const def = exerciseForEntry(entry);
+        const isMain = entry.exerciseId === plan.liftExerciseId;
+        const isTimed = def?.recording.type === "duration";
+        const percent = isMain && plan.prescriptionMode === "percent_1rm";
+        const wave = LaidDupPlan.auxReps(day, entry.exerciseId, plan.position.inWave, subs, p.version) !== null;
+        let index = 0;
+        let previousWork: WorkoutExercise["sets"][number] | undefined;
+        const logged = entry.sets.map((set) => {
+          if (isTimed || set.warmup) return set;
+          const i = index++;
+          const reps = set.reps || entry.repMin || 8;
+          const min = percent || wave ? reps : entry.repMin ?? reps;
+          const max = percent || wave ? reps : entry.repMax ?? reps;
+          const targetReps = Math.max(min, Math.min(max, reps));
+          const restInput = previousWork ?? set;
+          const restSeconds = LaidDupPlan.restSecondsForSet(day, entry.exerciseId, plan, {
+            isTopSet: i <= 1,
+            reps: restInput.reps || targetReps,
+            substitutions: subs,
+            deload: plan.isDeload || options.manualDeload,
+          });
+          previousWork = set;
+          const rir = plan.isDeload || options.manualDeload ? (isMain ? 4 : 5)
+            : percent ? (i === 0 ? waveRir.heavyTarget : waveRir.workTarget)
+            : isMain && plan.prescriptionMode === "calibration" && i === 0 ? 2.5 : 2;
+          const prev = options.slotHistory.get(entry.exerciseId)?.find((s) => s.laidV2?.plan?.index === i);
+          const lateFatigue = prev && i >= 2 && i === entry.sets.filter((s) => !s.warmup).length - 1 &&
+            LaidV2Log.trustedRest(prev) && LaidV2Log.actualRir(prev) === 0;
+          const plannedRest = lateFatigue && !plan.isDeload ? Math.min(300, restSeconds + 30) : restSeconds;
+          const mode: V2SetMode = plan.isDeload || options.manualDeload ? "deload"
+            : plan.position.finished || plan.position.beforeStart || plan.painFlag && isMain || restrained(entry.exerciseId) ? "adjusted"
+            : isMain && day !== "pull2" && !percent ? "calibration" : "normal";
+          return {
+            ...set, reps: targetReps, rir: null,
+            laidV2: { plan: {
+              cycleId: p.cycleId, slot: day, scheduledDate: options.phaseDate,
+              week: plan.position.week, wave: plan.position.wave, stimulus,
+              role: isMain && day !== "pull2" ? (i === 0 ? "top" as const : "backoff" as const) : wave ? "wave" as const : "aux" as const,
+              context: LaidV2Log.context(entry, set), index: i,
+              ...(percent ? { tmKg: plan.maxKg } : {}), mode,
+              target: { loadKg: LaidV2Log.load(entry, set), reps: targetReps, min, max, rir, restSeconds: plannedRest },
+            } },
+          };
+        });
+        if (!detrainPlan?.active) return { ...entry, sets: logged };
+        const light = TrainingProgram.detrainEntrySets(logged, def, detrainPlan, inv, entry);
+        return {
+          ...entry,
+          sets: light.map((s) => {
+            const original = logged.find((x) => x.id === s.id) ?? s;
+            const t = LaidV2Log.target(original);
+            return t ? LaidV2Log.mod(entry, original, { loadKg: LaidV2Log.load(entry, s), rir: Math.max(t.rir, detrainPlan.rirFloor ?? 0) }, "return") : s;
+          }),
+        };
+      }),
+    };
   }
+
   static empty(): Routine {
     return {
       id: crypto.randomUUID(),
@@ -529,7 +626,7 @@ export class TrainingProgram {
       restSeconds: workout.restSeconds ?? 90,
       exercises: workout.exercises.map((e) => ({
         ...structuredClone(e),
-        sets: e.sets.map((s) => ({
+        sets: e.sets.map(({ laidV2: _laidV2, ...s }) => ({
           ...s,
           id: crypto.randomUUID(),
           done: false,

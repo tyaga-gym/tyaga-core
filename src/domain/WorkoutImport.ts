@@ -27,6 +27,7 @@ export type ImportedSet = {
   execution?: ExecutionProfile;
   kind?: import("../lib/types").SetKind;
   assistanceKg?: number;
+  laidV2?: import("../lib/types").V2SetLog;
 };
 export type ImportedExercise = {
   sourceName: string;
