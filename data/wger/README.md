@@ -24,9 +24,8 @@ separate release memberships; workout snapshots are verified by the server.
 Historical IDs remain resolvable, including on a fresh JSON restore. The new
 release does not rewrite old workout names, roles or load semantics.
 
-Unreviewed records are excluded from muscle coverage, external volume and e1RM.
-Timed records use seconds and optional kilometres. The service entry for rest is
-browseable but cannot be added to a workout.
+Timed records use seconds and optional kilometres. The service entry for rest
+is browseable but cannot be added to a workout.
 
 The current `catalog-v3-reviewed.json` / `wger-ru-review-01143e07ac8859bf`
 adds 26 explicit source-backed editorial reviews to the Russian release. Review
@@ -42,22 +41,27 @@ Unreviewed records are excluded from muscle coverage, external volume and e1RM;
 reviewed entries use only their explicit recording and muscle specification.
 No activation percentages or generic keyword-based scientific inference are used.
 
-Reproduce the Russian adaptation offline:
+## Building with the catalogue
+
+The tracked [`fallback-snapshots.json`](fallback-snapshots.json) contains reduced
+snapshots for a clean checkout. No network download is needed for the default build.
+The Worker test bundle can use all three full snapshots if they are available
+locally under `data/wger/` (`catalog-v1.json`, `catalog-v2-ru.json` and
+`catalog-v3-reviewed.json`); the generated files are ignored by Git.
+
+`npm run catalog:import` runs the fetch, localisation and review steps. The
+[localisation inputs](../localization/README.md) are keyed to the original source
+snapshot. If upstream has changed, use a matching archived `catalog-v1.json`
+with `npm run catalog:localize` and `npm run catalog:review` rather than
+forcing the current live data into the old release.
+
+To fetch into a new staging file, without overwriting earlier releases:
 
 ```sh
-npm run catalog:localize
-npm run catalog:review
+npm run catalog:fetch -- --output data/wger/catalog-staging.json
 ```
 
-These commands reproduce the committed releases. Do not change inputs and
-overwrite a published artifact: choose a new file and release for new reviews.
-
-See [localisation inputs](../localization/README.md). To fetch new data, choose a
-**new file and release**, review licences and variants, then update server inputs:
-
-```sh
-npm run catalog:import -- --output data/wger/catalog-v4.json
-```
-
-Do not overwrite published snapshots or seed whole datasets in migrations. D1
-imports at most 200 records per request in bounded, atomic, retry-safe batches.
+Review licences and exercise variants before publishing a new release. Preserve
+attributions and keep historical IDs resolvable. Do not seed whole datasets in
+migrations: D1 imports in bounded, atomic, retry-safe batches (up to 200 records
+per request).
