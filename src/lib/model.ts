@@ -36,7 +36,6 @@ export * from "./types";
 export * from "./catalog";
 export * from "./calendar";
 export const ANALYSIS_VERSION = 2;
-export const E1RM_FORMULA_VERSION = "epley-1";
 export const DEFAULT_SETTINGS: Settings = {
   goals: Object.fromEntries(MUSCLES.map((m) => [m.id, m.goal])) as Record<
     Muscle,

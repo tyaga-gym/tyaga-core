@@ -7,7 +7,6 @@ import { ExerciseCatalog } from "../domain/ExerciseCatalog";
 import { EXERCISE_ALIASES } from "../data/exercise-aliases";
 export { ANATOMICAL_MUSCLES, MUSCLES } from "../data/muscles";
 export { EVIDENCE, evidenceById } from "../data/evidence";
-export const CATALOG_REVISION = 3;
 // Release 3 only adds movements; release 2 stays frozen and is not rewritten.
 export const EXERCISES = [...CATALOG_V2, ...CATALOG_V3].map((e) => ({
   ...e,
