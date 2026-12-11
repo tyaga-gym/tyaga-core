@@ -1,5 +1,6 @@
 import { LaidV2Log } from "../domain/LaidV2Log";
 import { WorkoutIdleClock, type ClockActivity } from "../domain/WorkoutIdleClock";
+import { WorkoutRestTimer } from "../domain/WorkoutRestTimer";
 import { WorkoutUndo, type WorkoutRemoval } from "../domain/WorkoutUndo";
 import {
   exerciseForEntry,
@@ -155,8 +156,7 @@ export function parseDraft(text: string | null, mode: "restore" | "handoff" = "r
         typeof d.restFocus.setId === "string"
           ? { exerciseId: d.restFocus.exerciseId, setId: d.restFocus.setId }
           : undefined,
-      restUntil: Number.isFinite(d.restUntil) ? d.restUntil : null,
-      pausedRest: Number.isFinite(d.pausedRest) ? d.pausedRest : null,
+      ...WorkoutRestTimer.normalize(d.restUntil, d.pausedRest),
       manualDuration: d.editing || !!d.manualDuration,
       retro: d.retro === true ? true : undefined,
       owner: typeof d.owner === "string" && d.owner.length <= 80 ? d.owner : undefined,
