@@ -49,17 +49,26 @@ The Worker test bundle can use all three full snapshots if they are available
 locally under `data/wger/` (`catalog-v1.json`, `catalog-v2-ru.json` and
 `catalog-v3-reviewed.json`); the generated files are ignored by Git.
 
-`npm run catalog:import` runs the fetch, localisation and review steps. The
-[localisation inputs](../localization/README.md) are keyed to the original source
-snapshot. If upstream has changed, use a matching archived `catalog-v1.json`
-with `npm run catalog:localize` and `npm run catalog:review` rather than
-forcing the current live data into the old release.
+## Inspecting or regenerating snapshots
 
-To fetch into a new staging file, without overwriting earlier releases:
+Do not overwrite published snapshots. Back up `catalog-v1.json`,
+`catalog-v2-ru.json` and `catalog-v3-reviewed.json` outside this checkout before
+regenerating them. They are ignored by Git and cannot be restored from it.
+
+To inspect upstream data without replacing the archived input, fetch into a new
+staging file:
 
 ```sh
 npm run catalog:fetch -- --output data/wger/catalog-staging.json
 ```
+
+This only fetches data; localisation does not read the staging file.
+`npm run catalog:import` replaces `catalog-v1.json` as soon as the fetch succeeds
+and overwrites `catalog-v2-ru.json` and `catalog-v3-reviewed.json` as the later
+steps complete. Use it only in a disposable checkout or after taking a backup.
+The [localisation inputs](../localization/README.md) are keyed to the original
+source snapshot. To reproduce an older release, use a matching archived
+`catalog-v1.json`, then run `npm run catalog:localize` and `npm run catalog:review`.
 
 Review licences and exercise variants before publishing a new release. Preserve
 attributions and keep historical IDs resolvable. Do not seed whole datasets in
