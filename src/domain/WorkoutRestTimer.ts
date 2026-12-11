@@ -38,8 +38,9 @@ export class WorkoutRestTimer {
       const remaining = pausedRest + seconds;
       return remaining <= 0 ? this.stop(draft) : { ...draft, pausedRest: remaining };
     }
-    if (restUntil === null || restUntil <= now) return draft;
-    const deadline = restUntil + seconds * 1000;
+    if (restUntil === null || (seconds < 0 && restUntil <= now)) return draft;
+    // +30 can still be clicked just after expiry, before the next screen tick.
+    const deadline = Math.max(now, restUntil) + seconds * 1000;
     return deadline <= now ? this.stop(draft) : { ...draft, restUntil: deadline };
   }
 

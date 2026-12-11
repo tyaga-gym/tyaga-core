@@ -37,6 +37,16 @@ test("shortening either kind of timer to zero cancels it and leaves workout data
   assert.equal(extended.restUntil, now + 45_000);
 });
 
+test("a last-second +30 click starts from now if the visible timer has just expired", () => {
+  const draft = running(15);
+  const clickAt = now + 15_100;
+  assert.equal(Rest.remaining(draft, clickAt - 200), 1);
+  assert.equal(Rest.shift(draft, 30, clickAt).restUntil, clickAt + 30_000);
+  assert.equal(Rest.shift(draft, -15, clickAt), draft);
+  const cancelled = Rest.stop(draft);
+  assert.equal(Rest.shift(cancelled, 30, clickAt), cancelled);
+});
+
 test("old drafts cannot restore a stuck pause but still keep expired notification deadlines", () => {
   const draft = running(15);
   const stopped = parseDraft(JSON.stringify({ ...draft, pausedRest: 0 }), "restore", now);
