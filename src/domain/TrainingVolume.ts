@@ -1,8 +1,10 @@
-import { AnalyticsFacts, type FactsOptions } from "./AnalyticsFacts";
+import { AnalyticsFacts, type FactsOptions, type SetFact } from "./AnalyticsFacts";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
 import { ExecutionIdentity } from "./ExecutionIdentity";
 import { exerciseForEntry } from "../lib/catalog";
 import type { SetEntry, Workout, WorkoutExercise } from "../lib/types";
+
+type SessionVolume = { workout: Workout; count: number; kg: number };
 
 export class TrainingVolume {
   static summarize(
@@ -14,10 +16,30 @@ export class TrainingVolume {
       ...options,
       setKind: kind,
     }).read();
+    return {
+      ...this.aggregate(sets),
+      invalidSets: diagnostics.invalidSets,
+      duplicateSets: diagnostics.duplicateSets,
+      invalidDates: diagnostics.invalidDates,
+    };
+  }
+  /** A feed and its totals must use the same working sets and original, untrimmed records. */
+  static sessions(workouts: Workout[], options: FactsOptions = {}) {
+    const sets = new AnalyticsFacts(workouts, { ...options, setKind: "working" }).sets();
+    const sessions = new Map<string, SessionVolume>();
+    const totals = this.aggregate(sets, sessions);
+    return { ...totals, sessions, count: sets.length };
+  }
+  private static aggregate(sets: SetFact[], sessions?: Map<string, SessionVolume>) {
     let total = 0,
       omittedSets = 0,
       unknownWeightRuleSets = 0;
-    for (const { entry, set, exercise } of sets) {
+    for (const { workout, entry, set, exercise } of sets) {
+      const row = sessions?.get(workout.id) ?? (sessions && { workout, count: 0, kg: 0 });
+      if (row) {
+        row.count++;
+        sessions?.set(workout.id, row);
+      }
       const spec = exercise?.recording;
       if (
         !spec ||
@@ -30,16 +52,11 @@ export class TrainingVolume {
         }
         continue;
       }
-      total += this.setLoadVolume(entry, set);
+      const kg = this.setLoadVolume(entry, set);
+      total += kg;
+      if (row) row.kg += kg;
     }
-    return {
-      total,
-      omittedSets,
-      unknownWeightRuleSets,
-      invalidSets: diagnostics.invalidSets,
-      duplicateSets: diagnostics.duplicateSets,
-      invalidDates: diagnostics.invalidDates,
-    };
+    return { total, omittedSets, unknownWeightRuleSets };
   }
   static setLoadVolume(entry: WorkoutExercise, set: SetEntry) {
     const spec = exerciseForEntry(entry)?.recording;

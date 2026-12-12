@@ -8,15 +8,20 @@ export function validTimeZone(zone: string) {
 }
 export const browserTimeZone = () =>
   Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+// Keep only the most recent zone: a dashboard can ask for today's date dozens of times.
+let dayFormatter: { zone: string; formatter: Intl.DateTimeFormat } | undefined;
 export function localDate(date = new Date(), timeZone?: string) {
   if (!timeZone)
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  const p = new Intl.DateTimeFormat("en", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
+  if (dayFormatter?.zone !== timeZone) {
+    dayFormatter = {
+      zone: timeZone,
+      formatter: new Intl.DateTimeFormat("en", {
+        timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+      }),
+    };
+  }
+  const p = dayFormatter.formatter.formatToParts(date);
   const field = (type: string) => p.find((v) => v.type === type)!.value;
   return `${field("year")}-${field("month")}-${field("day")}`;
 }

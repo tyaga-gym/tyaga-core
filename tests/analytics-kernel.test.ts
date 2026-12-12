@@ -260,3 +260,21 @@ test("aggregate and muscle maps use the account timezone when it is already tomo
   );
   assert.equal(TrainingVolume.summarize([w], "working", options).total, 600);
 });
+
+test("weekly and profile totals share one set selection without trimming the original workout", () => {
+  const good = sample();
+  const work = good.exercises[0].sets[0];
+  good.exercises[0].sets.push({ ...work, id: "warm", warmup: true }, { ...work, id: "skip", done: false });
+  const future = sample("2026-11-10");
+  const history = [good, { ...good }, future];
+  const options = { now: NOW, timeZone: "UTC" };
+  const report = TrainingVolume.sessions(history, options);
+  assert.equal(report.total, TrainingVolume.summarize(history, "working", options).total);
+  assert.equal(report.sessions.size, 1);
+  assert.equal(report.count, 1);
+  const row = report.sessions.get(good.id)!;
+  assert.equal(row.kg, 600);
+  assert.equal(row.count, 1);
+  assert.equal(row.workout, good);
+  assert.equal(row.workout.exercises[0].sets.length, 3);
+});
