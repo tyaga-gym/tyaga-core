@@ -15,6 +15,10 @@ export class VolumeLabel {
     const tons = Math.round(kg / 100) / 10;
     return tons > 0 ? `${fmt(tons)} т` : `${fmt(Math.round(kg))} кг`;
   }
+  /** Keep recorded kilogram precision in the readout, not the rounded tonnage of a chart label. */
+  static kilograms(kg: number) {
+    return kg > 0 ? `${kg.toLocaleString("ru-RU", { maximumFractionDigits: 3 })} кг` : this.NONE;
+  }
   /** Why there is no number. */
   static reason(omittedSets: number) {
     return omittedSets > 0
