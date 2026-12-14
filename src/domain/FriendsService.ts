@@ -6,6 +6,7 @@ import {
   MUSCLES,
   entryName,
   exerciseForEntry,
+  exerciseById,
   recordingNote,
   volumeSummary,
   workingSets,
@@ -17,7 +18,25 @@ export interface GymStatus {
   focus: string;
   activeUntil: number;
 }
+export interface ProfilePrivacy {
+  publicLink: boolean;
+  acceptRequests: boolean;
+  shareHistory: boolean;
+  sharePresence: boolean;
+  shareFocus: boolean;
+}
+export interface ProfileCard {
+  id: string;
+  displayName: string;
+  canRequest: boolean;
+}
+export interface LiveFriends {
+  serverTime: number;
+  friends: (GymStatus & Pick<Athlete, "id" | "displayName">)[];
+}
+export type Relationship = "none" | "incoming" | "outgoing" | "friends";
 export interface Athlete extends GymStatus {
+  historyHidden?: boolean;
   id: string;
   displayName: string;
   weeklyTarget?: number;
@@ -66,6 +85,9 @@ export interface FriendWorkoutBreakdown {
   movements: FriendWorkoutMovement[];
 }
 export interface FriendAthleteWorkouts {
+  relationship?: Relationship;
+  publicLink?: boolean;
+  canRequest?: boolean;
   athlete: Athlete;
   workouts: FriendWorkout[];
   serverTime: number;
@@ -128,6 +150,19 @@ export class FriendsService {
     );
     const done = working.filter((set) => set.done).length;
     return working.length > 0 ? `Тренировка · ${done}/${working.length} подх.` : "Тренируется сейчас";
+  }
+
+  /** Next scheduled movement, never a private draft title, snapshot or custom exercise name. */
+  static liveMovement(workout: Workout, next?: {exerciseId: string; setId: string}): string {
+    const planned = workout.exercises.find(e => e.exerciseId === next?.exerciseId &&
+      e.sets.some(s => s.id === next.setId && !s.done)) ??
+      workout.exercises.find(e => e.sets.some(s => !s.done && !s.warmup && s.kind !== "warmup"));
+    const summary = this.liveFocusLabel(workout);
+    if (!planned || !summary.includes(" · ")) return summary;
+    const movement = exerciseById(planned.exerciseId, planned.catalogRevision);
+    if (!movement || movement.custom || planned.externalDefinition) return summary;
+    const label = summary.replace("Тренировка · ", `По плану: ${movement.name} · `);
+    return label.length <= 80 ? label : summary;
   }
 
   /** Reduces a workout to completed work and supported free-weight volume. */

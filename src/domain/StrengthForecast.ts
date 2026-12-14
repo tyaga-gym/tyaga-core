@@ -1,22 +1,27 @@
 import { AnalyticsFacts } from "./AnalyticsFacts";
 import { DeloadEngine } from "./DeloadEngine";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
-import { StrengthTotal, type BigLiftId, type StrengthTotalSummary } from "./StrengthTotal";
+import {
+  LIFT_META,
+  StrengthTotal,
+  type BigLiftId,
+  type StrengthTotalSummary,
+} from "./StrengthTotal";
 import { TrainingVolume } from "./TrainingVolume";
-import { addCalendarDays, browserTimeZone, localDate } from "../lib/calendar";
-import { exerciseForEntry } from "../lib/catalog";
+import {
+  addCalendarDays,
+  browserTimeZone,
+  daysBetween,
+  isCalendarDate,
+  localDate,
+} from "../lib/calendar";
 import { progressKey } from "../lib/model";
 import type { Workout, WorkoutExercise } from "../lib/types";
 
 export type BiologicalSex = "male" | "female";
 
 export type StrengthTierId =
-  | "novice"
-  | "basic"
-  | "intermediate"
-  | "advanced"
-  | "kms"
-  | "elite";
+  "novice" | "basic" | "intermediate" | "advanced" | "kms" | "elite";
 
 export interface StrengthTierInfo {
   id: StrengthTierId;
@@ -44,7 +49,14 @@ export interface DatedE1rmPoint {
 }
 
 export type ForecastConfidence = "high" | "medium" | "low" | "insufficient";
-export type ForecastStatus = "on_track" | "achieved" | "plateau" | "insufficient_data";
+export type ForecastStatus =
+  | "on_track"
+  | "achieved"
+  | "plateau"
+  | "insufficient_data"
+  | "stale"
+  | "unstable"
+  | "beyond_horizon";
 
 export interface LiftForecast {
   id: string;
@@ -55,6 +67,7 @@ export interface LiftForecast {
   targetKg: number;
   remainingKg: number | null;
   weeklyRateKg: number | null;
+  projectionRateKg: number | null;
   r2: number | null;
   sampleCount: number;
   spanDays: number;
@@ -74,73 +87,62 @@ export interface StrengthForecastReport {
   lifts: Record<BigLiftId, LiftForecast>;
 }
 
-const BIG_LIFT_IDS: readonly BigLiftId[] = ["bench", "squat", "deadlift", "ohp"];
+const BIG_LIFT_IDS: readonly BigLiftId[] = [
+  "bench",
+  "squat",
+  "deadlift",
+  "ohp",
+];
 
-const LIFT_DEFAULTS: Record<BigLiftId, { label: string; short: string; defaultTarget: number; step: number; match: (id: string, name: string) => boolean }> = {
-  bench: {
-    label: "Жим лёжа",
-    short: "Жим",
-    defaultTarget: 100,
-    step: 10,
-    match: (id, name) => id === "bench" || /жим штанги лёжа/i.test(name),
-  },
-  squat: {
-    label: "Присед",
-    short: "Присед",
-    defaultTarget: 140,
-    step: 10,
-    match: (id, name) => id === "squat" || /приседания со штангой/i.test(name),
-  },
-  deadlift: {
-    label: "Становая",
-    short: "Тяга",
-    defaultTarget: 180,
-    step: 10,
-    match: (id, name) => id === "deadlift-bar" || id === "deadlift" || /^становая тяга со штангой/i.test(name),
-  },
-  ohp: {
-    label: "Армейский жим",
-    short: "Жим стоя",
-    defaultTarget: 70,
-    step: 5,
-    match: (id, name) => id === "ohp-bar" || /жим штанги стоя/i.test(name),
-  },
+const LIFT_DEFAULTS: Record<
+  BigLiftId,
+  { defaultTarget: number; step: number }
+> = {
+  bench: { defaultTarget: 100, step: 10 },
+  squat: { defaultTarget: 140, step: 10 },
+  deadlift: { defaultTarget: 180, step: 10 },
+  ohp: { defaultTarget: 70, step: 5 },
 };
 
-const DOTS_COEFFS: Record<BiologicalSex, readonly [number, number, number, number, number]> = {
+// Coefficients and weight bounds: OpenPowerlifting crates/coefficients/src/{dots,wilks}.rs
+const DOTS_COEFFS: Record<
+  BiologicalSex,
+  readonly [number, number, number, number, number]
+> = {
   male: [-0.000001093, 0.0007391293, -0.1918759221, 24.0900756, -307.75076],
   female: [-0.0000010706, 0.0005158568, -0.1126655495, 13.6175032, -57.96288],
 };
 
-const WILKS_COEFFS: Record<BiologicalSex, readonly [number, number, number, number, number, number]> = {
-  male: [-216.0475144, 16.2606339, -0.002388645, -0.00113732, 7.01863e-6, -1.291e-8],
-  female: [594.31747775582, -27.23842536447, 0.82112226871, -0.00930733913, 4.731582e-5, -9.054e-8],
+const WILKS_COEFFS: Record<
+  BiologicalSex,
+  readonly [number, number, number, number, number, number]
+> = {
+  male: [
+    -216.0475144, 16.2606339, -0.002388645, -0.00113732, 7.01863e-6, -1.291e-8,
+  ],
+  female: [
+    594.31747775582, -27.23842536447, 0.82112226871, -0.00930733913,
+    4.731582e-5, -9.054e-8,
+  ],
 };
 
-const TIERS: ReadonlyArray<{ id: StrengthTierId; label: string; minDots: number }> = [
+const TIERS: ReadonlyArray<{
+  id: StrengthTierId;
+  label: string;
+  minDots: number;
+}> = [
   { id: "novice", label: "Новичок", minDots: 0 },
   { id: "basic", label: "Базовый", minDots: 200 },
   { id: "intermediate", label: "Уверенный", minDots: 275 },
   { id: "advanced", label: "Продвинутый", minDots: 340 },
-  { id: "kms", label: "КМС-уровень", minDots: 410 },
+  { id: "kms", label: "Сильный", minDots: 410 },
   { id: "elite", label: "Элита", minDots: 475 },
 ];
 
-const MS_PER_DAY = 86_400_000;
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function daysBetween(startIso: string, endIso: string): number {
-  const a = Date.parse(`${startIso}T12:00:00Z`);
-  const b = Date.parse(`${endIso}T12:00:00Z`);
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
-  return Math.round((b - a) / MS_PER_DAY);
-}
-
-/**
- * ООП-движок прогнозирования рекордов (e1RM-регрессия до целевых вех)
- * и расчёта индексов относительной силы DOTS / Wilks с учётом длинных рычагов.
- */
+/** Training estimates, not competition results or official sports ranks. */
 export class StrengthForecast {
   private readonly workouts: readonly Workout[];
   private readonly timeZone: string;
@@ -166,19 +168,31 @@ export class StrengthForecast {
     this.now = options.now ?? new Date();
     this.today = options.today ?? localDate(this.now, this.timeZone);
     this.bodyMassKg =
-      typeof options.bodyMassKg === "number" && Number.isFinite(options.bodyMassKg) && options.bodyMassKg > 0
+      typeof options.bodyMassKg === "number" &&
+      Number.isFinite(options.bodyMassKg) &&
+      options.bodyMassKg > 0
         ? options.bodyMassKg
         : null;
     this.sex = options.sex ?? "male";
     this.longLevers = options.longLevers === true;
   }
 
-  /** Официальный коэффициент и баллы DOTS (IPF / OpenPowerlifting). */
-  static computeDots(totalKg: number, bodyMassKg: number | null, sex: BiologicalSex = "male"): number | null {
-    if (!Number.isFinite(totalKg) || totalKg <= 0 || !bodyMassKg || !Number.isFinite(bodyMassKg) || bodyMassKg <= 0) {
+  /** Баллы DOTS по сумме трёх движений. */
+  static computeDots(
+    totalKg: number,
+    bodyMassKg: number | null,
+    sex: BiologicalSex = "male",
+  ): number | null {
+    if (
+      !Number.isFinite(totalKg) ||
+      totalKg <= 0 ||
+      !bodyMassKg ||
+      !Number.isFinite(bodyMassKg) ||
+      bodyMassKg <= 0
+    ) {
       return null;
     }
-    const bw = Math.max(40, Math.min(210, bodyMassKg));
+    const bw = Math.max(40, Math.min(sex === "female" ? 150 : 210, bodyMassKg));
     const [a, b, c, d, e] = DOTS_COEFFS[sex];
     const denom = a * bw ** 4 + b * bw ** 3 + c * bw ** 2 + d * bw + e;
     if (!Number.isFinite(denom) || denom <= 0) return null;
@@ -186,13 +200,27 @@ export class StrengthForecast {
   }
 
   /** Классический индекс Wilks для справки рядом с DOTS. */
-  static computeWilks(totalKg: number, bodyMassKg: number | null, sex: BiologicalSex = "male"): number | null {
-    if (!Number.isFinite(totalKg) || totalKg <= 0 || !bodyMassKg || !Number.isFinite(bodyMassKg) || bodyMassKg <= 0) {
+  static computeWilks(
+    totalKg: number,
+    bodyMassKg: number | null,
+    sex: BiologicalSex = "male",
+  ): number | null {
+    if (
+      !Number.isFinite(totalKg) ||
+      totalKg <= 0 ||
+      !bodyMassKg ||
+      !Number.isFinite(bodyMassKg) ||
+      bodyMassKg <= 0
+    ) {
       return null;
     }
-    const bw = Math.max(40, Math.min(200, bodyMassKg));
+    const bw =
+      sex === "female"
+        ? Math.max(26.51, Math.min(154.53, bodyMassKg))
+        : Math.max(40, Math.min(201.9, bodyMassKg));
     const [a, b, c, d, e, f] = WILKS_COEFFS[sex];
-    const denom = a + b * bw + c * bw ** 2 + d * bw ** 3 + e * bw ** 4 + f * bw ** 5;
+    const denom =
+      a + b * bw + c * bw ** 2 + d * bw ** 3 + e * bw ** 4 + f * bw ** 5;
     if (!Number.isFinite(denom) || denom <= 0) return null;
     return round1(totalKg * (500 / denom));
   }
@@ -230,10 +258,19 @@ export class StrengthForecast {
   }
 
   /** Подбирает ближайшую осмысленную круглую цель выше текущего e1RM. */
-  static suggestTarget(currentE1rm: number | null, step = 10, fallback = 100): number {
-    if (currentE1rm === null || !Number.isFinite(currentE1rm) || currentE1rm <= 0) return fallback;
+  static suggestTarget(
+    currentE1rm: number | null,
+    step = 10,
+    fallback = 100,
+  ): number {
+    if (
+      currentE1rm === null ||
+      !Number.isFinite(currentE1rm) ||
+      currentE1rm <= 0
+    )
+      return fallback;
     const next = Math.ceil((currentE1rm + 2.5) / step) * step;
-    return Math.max(step, next);
+    return Math.max(20, Math.min(500, next));
   }
 
   /**
@@ -256,7 +293,9 @@ export class StrengthForecast {
 
     // Линейные веса от 0.65 (самые старые) до 1.35 (самые свежие)
     const n = sorted.length;
-    const weights = sorted.map((_, i) => (n === 1 ? 1 : 0.65 + (0.7 * i) / (n - 1)));
+    const weights = sorted.map((_, i) =>
+      n === 1 ? 1 : 0.65 + (0.7 * i) / (n - 1),
+    );
     const wSum = weights.reduce((s, w) => s + w, 0);
     const xBar = weights.reduce((s, w, i) => s + w * xs[i], 0) / wSum;
     const yBar = weights.reduce((s, w, i) => s + w * ys[i], 0) / wSum;
@@ -301,182 +340,130 @@ export class StrengthForecast {
     defaultTarget?: number;
     targetStep?: number;
   }): LiftForecast {
-    const sorted = [...params.points]
-      .filter((p) => Number.isFinite(p.e1rm) && p.e1rm > 0)
+    const byDay = new Map<string, number>();
+    for (const { date, e1rm } of params.points) {
+      if (
+        !isCalendarDate(date) ||
+        date > this.today ||
+        !Number.isFinite(e1rm) ||
+        e1rm <= 0
+      )
+        continue;
+      byDay.set(date, Math.max(e1rm, byDay.get(date) ?? 0));
+    }
+    const sorted = [...byDay]
+      .map(([date, e1rm]) => ({ date, e1rm: round1(e1rm) }))
       .sort((a, b) => a.date.localeCompare(b.date));
-
-    // Ограничиваем окно тренда 180 днями, если там есть хотя бы 3 точки
-    const cutoff = addCalendarDays(this.today, -180);
+    const cutoff = addCalendarDays(this.today, -179);
     const recent = sorted.filter((p) => p.date >= cutoff);
-    const windowPoints = recent.length >= 3 ? recent : sorted;
-
-    const currentE1rm = windowPoints.length > 0 ? round1(windowPoints[windowPoints.length - 1].e1rm) : null;
-    const bestE1rm = windowPoints.length > 0 ? round1(Math.max(...windowPoints.map((p) => p.e1rm))) : null;
-    const effectiveCurrent = bestE1rm !== null && currentE1rm !== null
-      ? round1(Math.max(currentE1rm, bestE1rm * 0.98))
-      : currentE1rm;
-
+    const last = sorted.at(-1);
+    const currentE1rm = last?.e1rm ?? null;
     const targetKg =
       params.targetKg && Number.isFinite(params.targetKg) && params.targetKg > 0
         ? Math.round(params.targetKg * 2) / 2
-        : StrengthForecast.suggestTarget(effectiveCurrent, params.targetStep ?? 10, params.defaultTarget ?? 100);
-
-    if (effectiveCurrent === null || windowPoints.length < 2) {
-      return {
-        id: params.id,
-        label: params.label,
-        short: params.short,
-        progressKey: params.progressKey,
-        currentE1rm: effectiveCurrent,
-        targetKg,
-        remainingKg: effectiveCurrent !== null ? round1(Math.max(0, targetKg - effectiveCurrent)) : null,
-        weeklyRateKg: null,
-        r2: null,
-        sampleCount: windowPoints.length,
-        spanDays: windowPoints.length >= 2 ? daysBetween(windowPoints[0].date, windowPoints[windowPoints.length - 1].date) : 0,
-        confidence: "insufficient",
-        status: effectiveCurrent !== null && effectiveCurrent >= targetKg ? "achieved" : "insufficient_data",
-        etaWeeks: null,
-        etaDate: null,
-        projected9WeeksKg: null,
-        history: windowPoints.slice(-14),
-        projection: [],
-      };
-    }
-
-    const fit = StrengthForecast.fitTrend(windowPoints);
-    if (!fit) {
-      return {
-        id: params.id,
-        label: params.label,
-        short: params.short,
-        progressKey: params.progressKey,
-        currentE1rm: effectiveCurrent,
-        targetKg,
-        remainingKg: round1(Math.max(0, targetKg - effectiveCurrent)),
-        weeklyRateKg: null,
-        r2: null,
-        sampleCount: windowPoints.length,
-        spanDays: daysBetween(windowPoints[0].date, windowPoints[windowPoints.length - 1].date),
-        confidence: "insufficient",
-        status: effectiveCurrent >= targetKg ? "achieved" : "insufficient_data",
-        etaWeeks: null,
-        etaDate: null,
-        projected9WeeksKg: null,
-        history: windowPoints.slice(-14),
-        projection: [],
-      };
-    }
-
-    const confidence: ForecastConfidence =
-      windowPoints.length >= 6 && fit.spanDays >= 28 && fit.r2 >= 0.45
-        ? "high"
-        : windowPoints.length >= 3 && fit.spanDays >= 14
-          ? "medium"
-          : "low";
-
-    const remainingKg = round1(Math.max(0, targetKg - effectiveCurrent));
-
-    // Ограничиваем оптимизм прогноза физиологическим потолком роста (+3.5 кг/нед)
-    const projectionRate = Math.min(3.5, fit.weeklyRateKg);
-    const projected9WeeksKg =
-      projectionRate > 0 ? round1(effectiveCurrent + projectionRate * 9) : effectiveCurrent;
-
-    if (effectiveCurrent >= targetKg) {
-      return {
-        id: params.id,
-        label: params.label,
-        short: params.short,
-        progressKey: params.progressKey,
-        currentE1rm: effectiveCurrent,
-        targetKg,
-        remainingKg: 0,
-        weeklyRateKg: fit.weeklyRateKg,
-        r2: fit.r2,
-        sampleCount: windowPoints.length,
-        spanDays: fit.spanDays,
-        confidence,
-        status: "achieved",
-        etaWeeks: 0,
-        etaDate: this.today,
-        projected9WeeksKg,
-        history: windowPoints.slice(-14),
-        projection: [],
-      };
-    }
-
-    if (projectionRate < 0.08) {
-      return {
-        id: params.id,
-        label: params.label,
-        short: params.short,
-        progressKey: params.progressKey,
-        currentE1rm: effectiveCurrent,
-        targetKg,
-        remainingKg,
-        weeklyRateKg: fit.weeklyRateKg,
-        r2: fit.r2,
-        sampleCount: windowPoints.length,
-        spanDays: fit.spanDays,
-        confidence,
-        status: "plateau",
-        etaWeeks: null,
-        etaDate: null,
-        projected9WeeksKg,
-        history: windowPoints.slice(-14),
-        projection: [],
-      };
-    }
-
-    const rawWeeks = remainingKg / projectionRate;
-    const etaWeeks = Math.max(1, Math.min(104, Math.ceil(rawWeeks)));
-    const etaDate = addCalendarDays(this.today, etaWeeks * 7);
-
-    // 4 опорные точки для пунктирной линии прогноза на мини-графике
-    const horizonWeeks = Math.min(etaWeeks, 16);
-    const lastDate = windowPoints[windowPoints.length - 1].date;
-    const projection: DatedE1rmPoint[] = [
-      { date: lastDate, e1rm: effectiveCurrent },
-      { date: addCalendarDays(this.today, Math.round((horizonWeeks * 7) / 2)), e1rm: round1(Math.min(targetKg, effectiveCurrent + projectionRate * (horizonWeeks / 2))) },
-      { date: addCalendarDays(this.today, horizonWeeks * 7), e1rm: round1(Math.min(targetKg, effectiveCurrent + projectionRate * horizonWeeks)) },
-    ];
-
-    return {
+        : StrengthForecast.suggestTarget(
+            currentE1rm,
+            params.targetStep,
+            params.defaultTarget,
+          );
+    const spanDays =
+      recent.length && last ? daysBetween(recent[0].date, last.date) : 0;
+    const fit =
+      recent.length >= 3 && spanDays >= 14
+        ? StrengthForecast.fitTrend(recent)
+        : null;
+    const result: LiftForecast = {
       id: params.id,
       label: params.label,
       short: params.short,
       progressKey: params.progressKey,
-      currentE1rm: effectiveCurrent,
+      currentE1rm,
       targetKg,
-      remainingKg,
-      weeklyRateKg: fit.weeklyRateKg,
-      r2: fit.r2,
-      sampleCount: windowPoints.length,
-      spanDays: fit.spanDays,
-      confidence,
+      sampleCount: recent.length,
+      spanDays,
+      remainingKg:
+        currentE1rm === null
+          ? null
+          : round1(Math.max(0, targetKg - currentE1rm)),
+      weeklyRateKg: fit?.weeklyRateKg ?? null,
+      r2: fit?.r2 ?? null,
+      confidence: "insufficient",
+      status: "insufficient_data",
+      etaWeeks: null,
+      etaDate: null,
+      projected9WeeksKg: null,
+      projectionRateKg: null,
+      history: recent.length ? recent.slice(-14) : sorted.slice(-1),
+      projection: [],
+    };
+    if (!last || currentE1rm === null || result.remainingKg === null)
+      return result;
+    if (daysBetween(last.date, this.today) > 28)
+      return {
+        ...result,
+        status: sorted.length === 1 ? "insufficient_data" : "stale",
+      };
+    if (currentE1rm >= targetKg)
+      return { ...result, status: "achieved", etaWeeks: 0, etaDate: last.date };
+    if (!fit) return result;
+    result.confidence =
+      recent.length >= 6 && spanDays >= 28 && fit.r2 >= 0.6
+        ? "high"
+        : fit.r2 >= 0.35
+          ? "medium"
+          : "low";
+    if (fit.weeklyRateKg < 0.08) return { ...result, status: "plateau" };
+    if (fit.r2 < 0.15) return { ...result, status: "unstable" };
+
+    // Model from today, not from an old PR. Limit extrapolation, never truncate a date to two years.
+    const rate = Math.min(3.5, fit.weeklyRateKg);
+    const etaWeeks = Math.max(1, Math.ceil(result.remainingKg / rate - 1e-9));
+    result.projectionRateKg = rate;
+    result.projected9WeeksKg = round1(currentE1rm + rate * 9);
+    if (etaWeeks > 104) return { ...result, status: "beyond_horizon" };
+    const horizonDays = Math.min(etaWeeks, 16) * 7;
+    const projection = [0, Math.round(horizonDays / 2), horizonDays].map(
+      (day) => ({
+        date: addCalendarDays(this.today, day),
+        e1rm: round1(Math.min(targetKg, currentE1rm + (rate * day) / 7)),
+      }),
+    );
+    return {
+      ...result,
       status: "on_track",
       etaWeeks,
-      etaDate,
-      projected9WeeksKg,
-      history: windowPoints.slice(-14),
+      etaDate: addCalendarDays(this.today, etaWeeks * 7),
       projection,
     };
   }
 
   /** Полный отчёт: тотал, DOTS/Wilks/разряд и прогнозы по 4 базовым движениям. */
-  build(customTargets: Partial<Record<BigLiftId, number>> = {}): StrengthForecastReport {
-    const total = StrengthTotal.fromWorkouts(this.workouts, this.timeZone, this.bodyMassKg, this.now);
-    const rawDots = StrengthForecast.computeDots(total.totalKg, this.bodyMassKg, this.sex);
-    const longLeversBonusPct = this.longLevers ? 4 : 0;
-    const adjustedDots = rawDots !== null && this.longLevers ? round1(rawDots * 1.04) : rawDots;
-    const wilks = StrengthForecast.computeWilks(total.totalKg, this.bodyMassKg, this.sex);
-    const tier = StrengthForecast.classifyTier(rawDots);
-
+  build(
+    customTargets: Partial<Record<BigLiftId, number>> = {},
+  ): StrengthForecastReport {
     const eligible = new AnalyticsFacts([...this.workouts], {
       now: this.now,
       timeZone: this.timeZone,
       through: this.today,
     }).workouts();
+
+    const total = StrengthTotal.fromWorkouts(
+      eligible,
+      this.timeZone,
+      this.bodyMassKg,
+      this.now,
+    );
+    const sbd = total.countedLifts === 3 ? total.totalKg : 0;
+    const rawDots = StrengthForecast.computeDots(
+      sbd,
+      this.bodyMassKg,
+      this.sex,
+    );
+    const longLeversBonusPct = this.longLevers ? 4 : 0;
+    const adjustedDots =
+      rawDots !== null && this.longLevers ? round1(rawDots * 1.04) : rawDots;
+    const wilks = StrengthForecast.computeWilks(sbd, this.bodyMassKg, this.sex);
+    const tier = StrengthForecast.classifyTier(rawDots);
 
     const perLiftPoints: Record<BigLiftId, Map<string, number>> = {
       bench: new Map(),
@@ -489,10 +476,8 @@ export class StrengthForecast {
     for (const w of eligible) {
       if (DeloadEngine.isDeloadName(w.name)) continue;
       for (const entry of w.exercises) {
-        const def = exerciseForEntry(entry);
-        const name = entry.displayNameSnapshot ?? def?.name ?? entry.exerciseId;
         for (const id of BIG_LIFT_IDS) {
-          if (!LIFT_DEFAULTS[id].match(entry.exerciseId, name)) continue;
+          if (!LIFT_META[id].ids.includes(entry.exerciseId)) continue;
           const bestInEntry = StrengthForecast.bestEntryE1rm(entry);
           if (bestInEntry <= 0) continue;
           const prev = perLiftPoints[id].get(w.date) ?? 0;
@@ -510,8 +495,8 @@ export class StrengthForecast {
         .sort((a, b) => a.date.localeCompare(b.date));
       lifts[id] = this.forecastSeries({
         id,
-        label: meta.label,
-        short: meta.short,
+        label: LIFT_META[id].label,
+        short: LIFT_META[id].short,
         progressKey: total.lifts[id].progressKey ?? perLiftKey[id] ?? null,
         points: pts,
         targetKg: customTargets[id],

@@ -42,27 +42,13 @@ export interface WeekdayPulse {
 
 const MILESTONES = [100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 700, 800, 900, 1000];
 
-const LIFT_META: Record<BigLiftId, { label: string; short: string; match: (id: string, name: string) => boolean }> = {
-  squat: {
-    label: "Присед",
-    short: "Присед",
-    match: (id, name) => id === "squat" || /приседания со штангой/i.test(name),
-  },
-  bench: {
-    label: "Жим лёжа",
-    short: "Жим",
-    match: (id, name) => id === "bench" || /жим штанги лёжа/i.test(name),
-  },
-  deadlift: {
-    label: "Становая",
-    short: "Тяга",
-    match: (id, name) => id === "deadlift-bar" || id === "deadlift" || /^становая тяга со штангой/i.test(name),
-  },
-  ohp: {
-    label: "Армейский жим",
-    short: "Жим стоя",
-    match: (id, name) => id === "ohp-bar" || /жим штанги стоя/i.test(name),
-  },
+// A title is editable; similarly named variants (front squat, close-grip bench)
+// are separate movements and must not qualify for the SBD total.
+export const LIFT_META: Record<BigLiftId, { label: string; short: string; ids: readonly string[] }> = {
+  squat: { label: "Присед", short: "Присед", ids: ["squat"] },
+  bench: { label: "Жим лёжа", short: "Жим", ids: ["bench"] },
+  deadlift: { label: "Становая", short: "Тяга", ids: ["deadlift-bar", "deadlift"] },
+  ohp: { label: "Армейский жим", short: "Жим стоя", ids: ["ohp-bar"] },
 };
 
 /**
@@ -125,7 +111,7 @@ export class StrengthTotal {
     const lifts = {} as Record<BigLiftId, BigLiftStat>;
     for (const id of ["squat", "bench", "deadlift", "ohp"] as const) {
       const meta = LIFT_META[id];
-      const candidates = prs.filter((pr) => meta.match(pr.exerciseId, pr.name) && pr.bestE1rm);
+      const candidates = prs.filter((pr) => meta.ids.includes(pr.exerciseId) && pr.bestE1rm);
       const best = candidates.sort((a, b) => (b.bestE1rm?.e1rm ?? 0) - (a.bestE1rm?.e1rm ?? 0))[0];
       lifts[id] = {
         id,

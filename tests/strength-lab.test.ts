@@ -176,3 +176,53 @@ test("WeakLinkAnalyzer handles empty history gracefully", () => {
   assert.equal(report.primaryWeakLink, null);
   assert.equal(report.axes.every((a) => a.status === "missing"), true);
 });
+
+test("DOTS and Wilks use the correct sex-specific bounds and require three distinct main lifts", () => {
+  const S = StrengthForecast;
+  assert.equal(S.computeDots(500, 83), 337.5);
+  assert.equal(S.computeDots(350, 63, "female"), 376.4);
+  assert.equal(S.computeDots(350, 200, "female"), 269.8);
+  assert.equal(S.computeWilks(350, 200, "female"), 268.9);
+  assert.equal(S.computeWilks(500, 222), 265.8);
+  const history = [makeSession("s1", "2026-10-10", [
+    {exerciseId:"front-squat",weight:120,reps:2}, {exerciseId:"close-grip-bench",weight:100,reps:1},
+    {exerciseId:"deadlift-bar",weight:180,reps:1}, {exerciseId:"ohp-bar",weight:60,reps:1},
+  ]), makeSession("s2", "2026-10-11", [
+    {exerciseId:"bench",weight:100,reps:1}, {exerciseId:"squat",weight:120,reps:1},
+  ])];
+  const report = new S(history, {today:"2026-10-10",timeZone:"UTC",now:new Date("2026-10-12T12:00Z"),bodyMassKg:80}).build();
+  assert.equal(report.total.countedLifts,1);
+  assert.equal(report.dots.dots,null);
+  assert.equal(report.dots.wilks,null);
+  assert.equal(report.dots.tier,null);
+  assert.equal(report.lifts.squat.currentE1rm,null);
+  assert.equal(report.lifts.bench.currentE1rm,null);
+});
+
+test("Forecast uses the latest day's actual best; stale, sparse, falling and distant series cannot give false dates", () => {
+  const model = new StrengthForecast([], {today:"2026-11-15"});
+  const series = (weights:number[],targetKg=110) => model.forecastSeries({
+    id:"bench",label:"Жим",short:"Жим",progressKey:null,targetKg,
+    points:weights.map((e1rm,i)=>({date:["2026-11-01","2026-11-08","2026-11-15","2026-11-15","2026-11-16","2026-02-31"][i],e1rm})),
+  });
+  const falling=series([120,105,90,80,150,180]);
+  assert.equal(falling.currentE1rm,90);
+  assert.equal(falling.sampleCount,3);
+  assert.equal(falling.status,"plateau");
+  assert.equal(falling.etaDate,null);
+  assert.equal(falling.projected9WeeksKg,null);
+  assert.equal(series([90,95]).status,"insufficient_data");
+  const slow=series([90,90.1,90.2]);
+  assert.equal(slow.status,"beyond_horizon");
+  assert.equal(slow.etaWeeks,null);
+  assert.equal(slow.etaDate,null);
+  const rapid=series([70,80,90],97);
+  assert.equal(rapid.projectionRateKg,3.5);
+  assert.equal(rapid.etaDate,"2026-11-29");
+  assert.equal(rapid.projection.at(-1)?.e1rm,97);
+  assert.equal(series([80,81,82],82).etaWeeks,0);
+  const stale=model.forecastSeries({...rapid,points:[{date:"2026-01-01",e1rm:200},{date:"2026-10-01",e1rm:110}]});
+  assert.equal(stale.status,"stale");
+  assert.equal(stale.etaDate,null);
+  assert.equal(stale.sampleCount,1);
+});

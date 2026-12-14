@@ -10,7 +10,7 @@ export interface SharedProgramMember {
   displayName: string;
   role: "owner" | "member";
   adopted: boolean;
-  weekWorkouts: number;
+  weekWorkouts: number | null;
 }
 
 export interface SharedProgramRoutineSpec {
