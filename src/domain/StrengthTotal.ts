@@ -58,7 +58,7 @@ export const LIFT_META: Record<BigLiftId, { label: string; short: string; ids: r
 export class StrengthTotal {
   static milestoneFor(totalKg: number): TotalMilestone {
     const clean = Math.max(0, Number.isFinite(totalKg) ? totalKg : 0);
-    const nextKg = MILESTONES.find((m) => m > clean) ?? Math.ceil((clean + 50) / 100) * 100;
+    const nextKg = MILESTONES.find((m) => m > clean) ?? (Math.floor(clean / 100) + 1) * 100;
     const prevIdx = MILESTONES.indexOf(nextKg) - 1;
     const prevKg = prevIdx >= 0 ? MILESTONES[prevIdx] : Math.max(0, nextKg - 100);
     const span = Math.max(1, nextKg - prevKg);

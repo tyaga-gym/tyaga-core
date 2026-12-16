@@ -220,6 +220,10 @@ export type Routine = {
   notes: string;
   days: number[];
   occurrenceOverrides?: RoutineOccurrenceOverride[];
+  /** One-based day in a rolling 8-day schedule. Mutually exclusive with weekly days. */
+  eightDayCycle?: { start: string; day: number };
+  /** Keep, for example, the heavy and volume bench slots independent. */
+  historyScope?: "routine";
   exercises: WorkoutExercise[];
   cycle?: RoutineCycle;
   periodization?: RoutinePeriodization;

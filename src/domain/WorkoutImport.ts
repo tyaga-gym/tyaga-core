@@ -8,6 +8,7 @@ import type { NutritionState } from "./AdaptiveNutritionEngine";
 import type { UserPreferencesPayload } from "./UserPreferences";
 import type { Exercise, Routine, Settings, Workout, MachineInstance, ExecutionProfile } from "../lib/types";
 import { normalizeSearch } from "../lib/search";
+import { isCalendarDate } from "../lib/calendar";
 export type ImportFormat = "strong" | "hevy" | "fitnotes" | "tyaga";
 export type ImportOptions = {
   dateOrder: "dmy" | "mdy";
@@ -243,6 +244,32 @@ export class CsvTable {
     return rows;
   }
 }
+// JSON has no runtime type guarantees. Check identifiers and shapes used by the
+// preview before grouping sessions or passing nested values to React.
+function checkBackupWorkouts(workouts: Workout[]) {
+  const ids = new Set<string>();
+  for (const [index, w] of workouts.entries()) {
+    if (typeof w?.id !== "string" || !w.id.trim() || w.id.length > 80)
+      throw new Error(`Проверь идентификатор тренировки №${index + 1} в копии.`);
+    const id = w.id.trim();
+    if (ids.has(id))
+      throw new Error(`В копии повторяется идентификатор тренировки №${index + 1}.`);
+    ids.add(id);
+    if (
+      typeof w.name !== "string" || !w.name.trim() ||
+      typeof w.date !== "string" || !isCalendarDate(w.date) ||
+      (w.notes !== undefined && typeof w.notes !== "string") ||
+      !Array.isArray(w.exercises) || !w.exercises.length || w.exercises.length > 30 ||
+      w.exercises.some((e) =>
+        typeof e?.exerciseId !== "string" || !e.exerciseId.trim() ||
+        (e.displayNameSnapshot !== undefined && typeof e.displayNameSnapshot !== "string") ||
+        (e.externalDefinition !== undefined && !e.externalDefinition?.recording) ||
+        !Array.isArray(e.sets) || !e.sets.length || e.sets.length > 30 ||
+        e.sets.some((s) => !s || typeof s !== "object" || Array.isArray(s)),
+      )
+    ) throw new Error(`Проверь данные тренировки №${index + 1} в копии.`);
+  }
+}
 export class WorkoutImport {
   constructor(private options: ImportOptions) {}
   parse(text: string, format: ImportFormat): ImportPreview {
@@ -424,6 +451,19 @@ export class WorkoutImport {
       data.workouts.length > 2000
     )
       throw new Error("Это не поддерживаемый экспорт Тяги (версии 1–5).");
+    checkBackupWorkouts(data.workouts);
+    for (const [items, section] of [
+      [data.machines, "тренажёров"],
+      [data.routines, "программ"],
+      [data.customExercises, "личных упражнений"],
+    ] as const) {
+      if (items !== undefined && (!Array.isArray(items) ||
+          items.some((item) => typeof item?.id !== "string" || !item.id.trim())))
+        throw new Error(`Проверь список ${section} в копии.`);
+    }
+    if (data.favorites !== undefined && (!Array.isArray(data.favorites) ||
+        data.favorites.some((id) => typeof id !== "string" || !id.trim())))
+      throw new Error("Проверь список избранного в копии.");
     const workouts: ImportedWorkout[] = data.workouts.map((w: Workout) => ({
       sourceKey: `tyaga|${w.id}`,
       nativeId: w.id,

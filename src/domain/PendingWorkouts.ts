@@ -62,10 +62,17 @@ export class PendingWorkouts {
     const queuedAt = new Date(Math.max(+now, (Date.parse(prior?.queuedAt ?? "") || 0) + 1)).toISOString();
     return this.write([...items.filter((i) => i !== prior), { workout, queuedAt }]);
   }
-  private change(id: string, expectedQueuedAt: string | undefined, replace: (item: PendingItem) => PendingItem | null | undefined): QueueChange {
+  /** Удаление и повторная постановка в ту же миллисекунду могут дать одинаковый queuedAt. */
+  private static matches(item: PendingItem, id: string, expected?: string | PendingItem) {
+    if (item.workout.id !== id) return false;
+    if (expected === undefined) return true;
+    if (typeof expected === "string") return item.queuedAt === expected;
+    return item.queuedAt === expected.queuedAt && JSON.stringify(item.workout) === JSON.stringify(expected.workout);
+  }
+  private change(id: string, expected: string | PendingItem | undefined, replace: (item: PendingItem) => PendingItem | null | undefined): QueueChange {
     const items = this.read();
     if (!items) return "failed";
-    const at = items.findIndex((i) => i.workout.id === id && (expectedQueuedAt === undefined || i.queuedAt === expectedQueuedAt));
+    const at = items.findIndex((i) => PendingWorkouts.matches(i, id, expected));
     if (at < 0) return "stale";
     const next = replace(items[at]);
     if (next === undefined) return "stale";
@@ -73,11 +80,11 @@ export class PendingWorkouts {
     else items[at] = next;
     return this.write(items) ? "saved" : "failed";
   }
-  remove(id: string, expectedQueuedAt?: string) {
-    return this.change(id, expectedQueuedAt, (item) => item.conflict ? undefined : null);
+  remove(id: string, expected?: string | PendingItem) {
+    return this.change(id, expected, (item) => item.conflict ? undefined : null);
   }
-  fail(id: string, message: string, expectedQueuedAt?: string, current?: Workout | null) {
-    return this.change(id, expectedQueuedAt, (item) => item.conflict ? undefined : {
+  fail(id: string, message: string, expected?: string | PendingItem, current?: Workout | null) {
+    return this.change(id, expected, (item) => item.conflict ? undefined : {
       ...item, error: message,
       ...(current === undefined ? {} : { conflict: { current, copyId: crypto.randomUUID() } }),
     });
@@ -103,8 +110,13 @@ export class PendingWorkouts {
     let sent = 0;
     const items = this.read();
     if (!items) return { sent, storageError: true };
-    for (const item of items) {
-      if (item.conflict || (item.error && !manual)) continue;
+    for (const expected of items) {
+      if (expected.conflict || (expected.error && !manual)) continue;
+      // Пока ждали предыдущий PUT, другую запись могли удалить, изменить или пометить конфликтной.
+      const latest = this.read();
+      if (!latest) return { sent, storageError: true };
+      const item = latest.find((i) => PendingWorkouts.matches(i, expected.workout.id, expected));
+      if (!item || item.conflict || (item.error && !manual)) continue;
       let saved: Workout;
       try {
         saved = await put(item.workout);
@@ -112,12 +124,12 @@ export class PendingWorkouts {
         if (PendingWorkouts.isRetryable(e) || PendingWorkouts.needsSignIn(e)) break;
         const apiError = e as { status?: number; data?: { current?: Workout | null } } | null;
         const current = apiError?.status === 409 ? apiError.data?.current : undefined;
-        const result = this.fail(item.workout.id, e instanceof Error ? e.message : "Сервер не принял тренировку", item.queuedAt,
+        const result = this.fail(item.workout.id, e instanceof Error ? e.message : "Сервер не принял тренировку", expected,
           current === null || (current?.id === item.workout.id && Array.isArray(current.exercises)) ? current : undefined);
         if (result === "failed") return { sent, storageError: true };
         continue;
       }
-      const result = this.change(item.workout.id, item.queuedAt, (actual) => actual.conflict ? undefined : null);
+      const result = this.remove(item.workout.id, expected);
       if (result === "failed") return { sent, storageError: true };
       if (result === "saved") { onSent(saved); sent++; }
     }

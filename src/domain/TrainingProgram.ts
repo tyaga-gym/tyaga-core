@@ -149,6 +149,7 @@ export class TrainingProgram {
       // QA-R06-13: разгрузочные тренировки («[Разгрузка]» в названии или разгрузочная неделя) не бывают базой веса.
       history.filter(
         (w) =>
+          (this.routine.historyScope !== "routine" || w.routineId === this.routine.id) &&
           !DeloadEngine.isDeloadName(w.name) &&
           !w.notes?.toLowerCase().includes("разгрузочная неделя") &&
           (!skipDeload || !this.isDeload(history, w.programDate ?? w.date)),

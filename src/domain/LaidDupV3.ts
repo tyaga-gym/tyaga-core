@@ -158,7 +158,7 @@ export const LAID_V3_NAMES: Record<LaidDay, string> = {
   push1: "Жим A · DUP v3",
   pull1: "Тяга A · DUP v3",
   push2: "Верх B · Руки и Дельты",
-  legs2: "Низ B · Высокий SFR",
+  legs2: "Низ B · Ноги и корпус",
   pull2: "Тяга 2 · DUP v3",
 };
 
@@ -237,24 +237,20 @@ export const LAID_V3_REST_SUMMARY = "База 2,5–3,5 мин · подсобк
 
 export const LAID_V3_SUMMARY_BULLETS: readonly { title: string; detail: string }[] = [
   {
-    title: "5-дневный гибрид PPL + Upper/Lower",
-    detail: "Пн–Ср база PPL (Присед, Жим, Трэп-гриф), Чт отдых, Пт Верх B (свежие руки + 3D-дельты), Сб Низ B (RDL + Гакк + молот), Вс отдых.",
+    title: "Пять тренировок",
+    detail: "с понедельника по среду — ноги, жим и тяга. В пятницу — верх тела, в субботу — низ. Четверг и воскресенье свободны.",
   },
   {
-    title: "Усиленный объём груди (14 сетов с брусьями) и 3D-дельт (8 сетов)",
-    detail: "Грудь 14 прямых сетов/нед. (8 в Push A + 6 в Upper B с брусьями с отягощением 3×8–12) и 8 прямых на средние дельты (4+4) с LP на неделях 4–5.",
+    title: "Пять рабочих недель и разгрузка",
+    detail: "объёмные и силовые дни чередуются. В основных движениях за тяжёлым подходом идут два облегчённых. На 6-й неделе объём снижается.",
   },
   {
-    title: "Авторегуляция Dynamic Wave DUP (5+1)",
-    detail: "1 авторегулируемый топ-сет + 2 откатных (−12–15 % от фактического веса дня), RIR-рампа 3 → 2 → 1,5 → 1 → 0 и активная разгрузка на 6-й неделе.",
+    title: "Суперсеты в подсобке",
+    detail: "выполняй парные упражнения по очереди. Время занятия зависит от разминки, отдыха и доступности оборудования.",
   },
   {
-    title: "Связка с питанием v5 и DeloadEngine v2",
-    detail: "Рост TM демпфируется в дефиците (0,5×), при жёстком недоборе −5 %, при двойном застое −7,5 % + автоматический сигнал на разгрузку.",
-  },
-  {
-    title: "100 % покрытие 18 регионов · −29 % нагрузки на спину",
-    detail: "16–22 подхода/сессия (~55–65 мин благодаря 6 парным суперсетам), закрыто слепое пятно glutes_shortened, средний SFR 8,12.",
+    title: "Коррекция веса",
+    detail: "указывай фактический запас повторов после тяжёлого подхода. При дефиците калорий программа предлагает меньший шаг повышения ТМ.",
   },
 ];
 
@@ -506,10 +502,10 @@ export const DAVID_LAID_DUP_V3_PLAN: LaidDupV3Plan = {
       targetDurationMin: 60,
       exercises: [
         { exerciseId: "trap-bar-deadlift", sets: 3, progression: "DUP_WAVE", repRange: [3, 8], initialStimulus: "S", isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Высокие ручки, центрированная ось; 1 топ-сет + 2 откатных" },
-        { exerciseId: "pullup-weighted", sets: 3, progression: "DDP", repRange: [6, 10], isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Ширина спины без осевой компрессии, полное растяжение" },
+        { exerciseId: "pullup-weighted", sets: 3, progression: "DDP", repRange: [6, 10], isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Подтягивайся без раскачки, контролируй опускание" },
         { exerciseId: "row-single-cable", sets: 3, progression: "DDP", repRange: [8, 12], isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Сагиттальная тяга к тазу с приведённым локтем (нижний отдел шир.)" },
         { exerciseId: "pullover-cable", sets: 2, progression: "DDP", repRange: [12, 16], isIsolation: true, lengthenedPartialsEligible: true, plateStepKg: 2.5, note: "Изоляция широчайших без лимита бицепса; LP (нед. 4–5)" },
-        { exerciseId: "curl-preacher-ez", sets: 3, progression: "DDP", repRange: [8, 12], supersetGroup: "A", supersetOrder: 1, isIsolation: true, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Приоритет дистальной плотности длинных рук, 3 с вниз · SS A1" },
+        { exerciseId: "curl-preacher-ez", sets: 3, progression: "DDP", repRange: [8, 12], supersetGroup: "A", supersetOrder: 1, isIsolation: true, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Плечи на опоре, опускай вес за 3 с · SS A1" },
         { exerciseId: "rear-delt-fly", sets: 3, progression: "DDP", repRange: [12, 16], supersetGroup: "A", supersetOrder: 2, isIsolation: true, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Задняя дельта без лишнего сведения лопаток · SS A2" },
       ],
     },
@@ -531,11 +527,11 @@ export const DAVID_LAID_DUP_V3_PLAN: LaidDupV3Plan = {
       isRestDay: false,
       targetDurationMin: 58,
       exercises: [
-        { exerciseId: "incline-bar", sets: 3, progression: "DUP_WAVE", repRange: [3, 8], initialStimulus: "S", isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Угол 30° — максимум верха груди (Chaves 2020); 1 топ + 2 откатных" },
-        { exerciseId: "row-chest-supported", sets: 4, progression: "DDP", repRange: [8, 12], isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Чистый верх спины и ромбовидные без нагрузки на поясницу" },
+        { exerciseId: "incline-bar", sets: 3, progression: "DUP_WAVE", repRange: [3, 8], initialStimulus: "S", isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Скамья 30°; один тяжёлый подход и два откатных" },
+        { exerciseId: "row-chest-supported", sets: 4, progression: "DDP", repRange: [8, 12], isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Тяни к груди, удерживая корпус на опоре" },
         { exerciseId: "curl-incline-db", sets: 3, progression: "DDP", repRange: [8, 12], supersetGroup: "A", supersetOrder: 1, isIsolation: true, lengthenedPartialsEligible: false, plateStepKg: 2.0, note: "Свежий слот рук: длинная головка бицепса в растяжении · SS A1" },
         { exerciseId: "extension-v-pushdown", sets: 3, progression: "DDP", repRange: [10, 14], supersetGroup: "A", supersetOrder: 2, isIsolation: true, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Антагонист: латеральная и медиальная головки трицепса · SS A2" },
-        { exerciseId: "lateral", sets: 2, progression: "DDP", repRange: [12, 18], supersetGroup: "B", supersetOrder: 1, isIsolation: true, lengthenedPartialsEligible: true, timeCrunchDropSetEligible: true, plateStepKg: 1.0, note: "3D-дельты в восходящем профиле; LP на последнем сете (нед. 4–5) · SS B1" },
+        { exerciseId: "lateral", sets: 2, progression: "DDP", repRange: [12, 18], supersetGroup: "B", supersetOrder: 1, isIsolation: true, lengthenedPartialsEligible: true, timeCrunchDropSetEligible: true, plateStepKg: 1.0, note: "Отведения гантелей в стороны; LP на последнем сете (нед. 4–5) · SS B1" },
         { exerciseId: "facepull-er", sets: 2, progression: "DDP", repRange: [12, 16], supersetGroup: "B", supersetOrder: 2, isIsolation: true, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Наружная ротация плеча и задняя дельта · SS B2" },
       ],
     },
@@ -543,24 +539,24 @@ export const DAVID_LAID_DUP_V3_PLAN: LaidDupV3Plan = {
       dayNumber: 6,
       id: "lower-b",
       laidDay: "legs2",
-      title: "Lower B — High-SFR Quads/Hinge + Torso/Limbs Arm Touch",
+      title: "Lower B — Quads/Hinge + Torso/Limbs Arm Touch",
       role: "lower",
       isRestDay: false,
       targetDurationMin: 60,
       exercises: [
-        { exerciseId: "hack-squat", sets: 3, progression: "DDP", repRange: [6, 10], isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 5.0, note: "Максимальное сгибание колена без осевого лимита поясницы" },
+        { exerciseId: "hack-squat", sets: 3, progression: "DDP", repRange: [6, 10], isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 5.0, note: "Сохраняй контакт таза со спинкой в нижней точке" },
         { exerciseId: "rdl", sets: 3, progression: "DUP_WAVE", repRange: [3, 8], initialStimulus: "H", isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Эксцентрика 3 с + пауза 0,5 с в растяжении; 1 топ + 2 откатных" },
-        { exerciseId: "glute-bridge", sets: 2, progression: "DDP", repRange: [8, 12], isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 5.0, note: "Закрывает пиковое сокращение ягодичных (glutes_shortened) без нагрузки на спину" },
+        { exerciseId: "glute-bridge", sets: 2, progression: "DDP", repRange: [8, 12], isIsolation: false, lengthenedPartialsEligible: false, plateStepKg: 5.0, note: "В верхней точке разогни тазобедренные суставы, не прогибай поясницу" },
         { exerciseId: "legcurl-seated", sets: 2, progression: "DDP", repRange: [10, 14], supersetGroup: "A", supersetOrder: 1, isIsolation: true, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Антагонист: добивание бицепса бедра в растяжении · SS A1" },
         { exerciseId: "leg-extension", sets: 2, progression: "DDP", repRange: [12, 16], supersetGroup: "A", supersetOrder: 2, isIsolation: true, lengthenedPartialsEligible: false, plateStepKg: 2.5, note: "Антагонист: прямая мышца бедра · SS A2" },
-        { exerciseId: "calf-legpress", sets: 3, progression: "DDP", repRange: [10, 15], supersetGroup: "B", supersetOrder: 1, isIsolation: true, lengthenedPartialsEligible: true, timeCrunchDropSetEligible: true, plateStepKg: 5.0, note: "Прямые колени, максимальный SFR (9,7); LP (нед. 4–5) · SS B1" },
+        { exerciseId: "calf-legpress", sets: 3, progression: "DDP", repRange: [10, 15], supersetGroup: "B", supersetOrder: 1, isIsolation: true, lengthenedPartialsEligible: true, timeCrunchDropSetEligible: true, plateStepKg: 5.0, note: "Держи колени прямыми без переразгибания; LP (нед. 4–5) · SS B1" },
         { exerciseId: "hammer-seated", sets: 2, progression: "DDP", repRange: [10, 14], supersetGroup: "B", supersetOrder: 2, isIsolation: true, lengthenedPartialsEligible: false, plateStepKg: 2.0, note: "Torso/Limbs 3-е касание рук в неделю (брахиалис и плечелучевая) · SS B2" },
       ],
     },
     {
       dayNumber: 7,
       id: "rest-2",
-      title: "Rest Day 2 — Full CNS & Connective Tissue Recovery",
+      title: "Rest Day 2",
       role: "rest",
       isRestDay: true,
       targetDurationMin: 0,
@@ -575,7 +571,7 @@ export const DAVID_LAID_DUP_V3_PLAN: LaidDupV3Plan = {
  *   Upper B: incline-bar 3 + dip-weighted 3 = 6 -> 8.5 upper / 11.0 mid-lower fractional,
  *   row-chest-supported sits between dips and arms superset so triceps recover).
  * - Side delts: 8 direct sets/week (lateral-cable-single 4 in Push A + lateral 4 in Upper B).
- * Total: 88 sets/week, 98.9 score, 100% RCS, 0 blind spots, avg SFR 8.12.
+ * Total: 88 scheduled work sets in an ordinary training week.
  */
 export const DAVID_LAID_DUP_V3_LIVE_PLAN: LaidDupV3Plan = {
   ...DAVID_LAID_DUP_V3_PLAN,
@@ -597,7 +593,7 @@ export const DAVID_LAID_DUP_V3_LIVE_PLAN: LaidDupV3Plan = {
           isIsolation: false,
           lengthenedPartialsEligible: false,
           plateStepKg: 2.5,
-          note: "Брусья с отягощением: наклон торса 20–30°, глубина до параллели плеча полу, RIR-рампа без LP (защита плеч)",
+          note: "Брусья с отягощением: наклон торса 20–30°, глубина до параллели плеча полу, без частичных повторов",
         });
       }
     }

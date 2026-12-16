@@ -1,7 +1,7 @@
+import { TrainingCalendar } from "./TrainingCalendar";
 import { AnalyticsFacts } from "./AnalyticsFacts";
 import {
   ALL_BIOMECH_PROFILES_V3,
-  ALL_HYPERTROPHY_REGIONS,
   AUDITED_REGIONS,
   EXERCISE_PROFILES_V3,
   REGION_META,
@@ -19,10 +19,8 @@ import {
 import { addCalendarDays, browserTimeZone, localDate } from "../lib/calendar";
 import type { Routine, Workout } from "../lib/types";
 
-export interface WeeklyExerciseVolume {
-  readonly exerciseId: string;
-  readonly sets: number;
-}
+import { regionalVolume, volumeEntry, type RegionVolume, type WeeklyExerciseVolume } from "./RegionalVolume";
+export type { WeeklyExerciseVolume } from "./RegionalVolume";
 
 export interface RegionBlindSpot {
   readonly region: AuditedHypertrophyRegion;
@@ -56,6 +54,8 @@ export interface HypertrophyAuditReport {
   readonly blindSpots: readonly RegionBlindSpot[];
   readonly recommendations: readonly AuditRecommendation[];
   readonly totalSets: number;
+  readonly regions: readonly RegionVolume[];
+  readonly unmapped: readonly WeeklyExerciseVolume[];
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -81,15 +81,9 @@ export class HypertrophyAuditEngine {
     inventory: GymInventoryAdapter = STANDARD_GYM_INVENTORY_ADAPTER,
     weakLinks?: WeakLinkContext,
   ): HypertrophyAuditReport {
+    const { volumes, setsByExercise, unmapped, variantIds } = regionalVolume(weeklySets);
     const regionFractionalSets = {} as Record<HypertrophyRegionId, number>;
-    for (const r of ALL_HYPERTROPHY_REGIONS) regionFractionalSets[r] = 0;
-
-    // Объединяем дубликаты одного exerciseId в рамках недели
-    const setsByExercise = new Map<string, number>();
-    for (const item of weeklySets) {
-      if (!Number.isFinite(item.sets) || item.sets <= 0) continue;
-      setsByExercise.set(item.exerciseId, (setsByExercise.get(item.exerciseId) ?? 0) + item.sets);
-    }
+    for (const { region, volume } of volumes) regionFractionalSets[region] = volume;
 
     let totalSets = 0;
     let stretchWeightedSets = 0;
@@ -110,10 +104,6 @@ export class HypertrophyAuditEngine {
         stretchWeightedSets += sets;
       } else if (profile.stretchScore === 2 && profile.resistanceProfile === "lengthened") {
         stretchWeightedSets += sets * 0.5;
-      }
-
-      for (const rc of profile.regions) {
-        regionFractionalSets[rc.region] = round2(regionFractionalSets[rc.region] + sets * rc.weight);
       }
 
       const safety = this.guard.evaluateExerciseSafety(exerciseId, painLogs, longLevers, nowMs);
@@ -189,7 +179,9 @@ export class HypertrophyAuditEngine {
     // Генерация Топ-3 рекомендаций в строгой иерархии приоритетов
     const recommendations: AuditRecommendation[] = [];
     const addedSet = new Set<string>();
-    const removedSet = new Set<string>();
+    // A generic swap assumes a single catalog profile for the entire exercise.
+    // Never use variant rows as donors under that assumption.
+    const removedSet = new Set(variantIds);
 
     // Приоритет 1: joint_safety
     unsafeItems.sort((a, b) => b.severityRank - a.severityRank || a.exerciseId.localeCompare(b.exerciseId));
@@ -205,7 +197,7 @@ export class HypertrophyAuditEngine {
         mode: "swap",
         removeExerciseId: item.exerciseId,
         addExerciseId: best.targetExerciseId,
-        reason: `Безопасная замена для защиты суставов (SFR ${best.sfr.toFixed(1)}).`,
+        reason: `Вариант с учётом отмеченного дискомфорта. Оценка SFR по модели: ${best.sfr.toFixed(1)}.`,
       });
     }
 
@@ -243,8 +235,8 @@ export class HypertrophyAuditEngine {
           addExerciseId: candidate.id,
           reason:
             donor.mode === "swap_same_cluster"
-              ? `Заменяет дублирующее движение в кластере и закрывает слепую зону «${REGION_META[spot.region].label}».`
-              : `Расщепляет избыточный объём и закрывает «${REGION_META[spot.region].label}».`,
+              ? `Вместо похожего движения можно добавить упражнение с акцентом на зону «${REGION_META[spot.region].label}».`
+              : `Часть подходов можно перенести на «${REGION_META[spot.region].label}».`,
         });
       } else {
         recommendations.push({
@@ -253,7 +245,7 @@ export class HypertrophyAuditEngine {
           targetRegion: spot.region,
           removeExerciseId: null,
           addExerciseId: candidate.id,
-          reason: `Закрывает слепую зону «${REGION_META[spot.region].label}» (${spot.volume}/${spot.threshold} экв. подх.).`,
+          reason: `Вариант для зоны «${REGION_META[spot.region].label}» (${spot.volume}/${spot.threshold} экв. подх.).`,
         });
       }
     }
@@ -280,7 +272,7 @@ export class HypertrophyAuditEngine {
           mode: "swap",
           removeExerciseId: low.id,
           addExerciseId: upgrade.targetExerciseId,
-          reason: `Повышает SFR длиннорычажного профиля с ${low.sfrLongLevers.toFixed(1)} до ${upgrade.sfr.toFixed(1)} и разгружает ЦНС.`,
+          reason: `Для твоего профиля модель оценивает SFR замены в ${upgrade.sfr.toFixed(1)} вместо ${low.sfrLongLevers.toFixed(1)}.`,
         });
       }
     }
@@ -294,7 +286,9 @@ export class HypertrophyAuditEngine {
       sfrScore,
       jointSafetyScore,
       blindSpots,
-      recommendations,
+      recommendations: totalSets ? recommendations : [],
+      regions: volumes,
+      unmapped,
       totalSets,
     };
   }
@@ -317,28 +311,13 @@ export class HypertrophyAuditEngine {
     const today = options.today ?? localDate(now, tz);
     const from = addCalendarDays(today, -6);
 
-    const weekWorkouts = new AnalyticsFacts([...workouts], {
+    const facts = new AnalyticsFacts([...workouts], {
       from,
       through: today,
       now,
       timeZone: tz,
-    }).workouts();
-
-    const weeklyMap = new Map<string, number>();
-
-    for (const w of weekWorkouts) {
-      for (const e of w.exercises) {
-        const working = e.sets.filter((s) => s.done && !s.warmup).length;
-        if (working <= 0) continue;
-        weeklyMap.set(e.exerciseId, (weeklyMap.get(e.exerciseId) ?? 0) + working);
-      }
-    }
-
-    const weeklySets: WeeklyExerciseVolume[] = [...weeklyMap.entries()].map(([exerciseId, sets]) => ({
-      exerciseId,
-      sets,
-    }));
-
+    }).sets();
+    const weeklySets = facts.map(({ entry, set }) => volumeEntry(entry, set));
     return this.auditWeek(
       weeklySets,
       options.longLevers === true,
@@ -353,6 +332,7 @@ export class HypertrophyAuditEngine {
   auditRoutines(
     routines: readonly Routine[],
     options: {
+      weekFrom?: string;
       longLevers?: boolean;
       painLogs?: readonly JointPainLog[];
       nowMs?: number;
@@ -360,19 +340,20 @@ export class HypertrophyAuditEngine {
       weakLinks?: WeakLinkContext;
     } = {},
   ): HypertrophyAuditReport {
-    const weeklyMap = new Map<string, number>();
-    for (const r of routines) {
-      const daysPerWeek = Math.max(1, r.days.length);
+    const weeklySets: WeeklyExerciseVolume[] = [];
+    // A dated plan counts only actual slots, including moves and skips. The undated
+    // template audit is still useful to callers comparing a single example week.
+    const from = options.weekFrom;
+    const slots = from ? Array.from({ length: 7 }, (_, i) => TrainingCalendar.onDate(routines, addCalendarDays(from, i)))
+      .flatMap(day => day.map(s => s.routine)) : routines;
+    for (const r of slots) {
+      const daysPerWeek = from ? 1 : r.eightDayCycle ? 7 / 8 : Math.max(1, r.days.length);
       for (const ex of r.exercises) {
-        const working = ex.sets.filter((s) => !s.warmup).length;
-        const sets = Math.max(1, working || ex.sets.length || 3) * daysPerWeek;
-        weeklyMap.set(ex.exerciseId, (weeklyMap.get(ex.exerciseId) ?? 0) + sets);
+        for (const set of ex.sets) {
+          if (!set.warmup) weeklySets.push(volumeEntry(ex, set, daysPerWeek));
+        }
       }
     }
-    const weeklySets: WeeklyExerciseVolume[] = [...weeklyMap.entries()].map(([exerciseId, sets]) => ({
-      exerciseId,
-      sets,
-    }));
     return this.auditWeek(
       weeklySets,
       options.longLevers === true,

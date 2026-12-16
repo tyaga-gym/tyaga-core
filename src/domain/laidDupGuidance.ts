@@ -5,6 +5,7 @@ import {
   LAID_PLAN_MARK,
   LAID_REST_SUMMARY,
   LAID_SCHEME,
+  LAID_V2_MAIN_MATRIX,
   LAID_V2_REST_SUMMARY,
   LAID_V2_WAVE_RIR,
   LAID_WAVE_META,
@@ -91,7 +92,7 @@ export function buildWeekGuide(
       1: {
         title: "Вход в 5-дневный гибрид · RIR 3",
         summary:
-          "Настройка 1 авторегулируемого топ-сета + 2 откатных (−12–15 % от факта). Подсобка и изоляция на RIR 3,0, суперсеты экономят до 35 % времени.",
+          "Один тяжёлый подход и два откатных. В подсобных упражнениях и изоляции оставляй три повтора в запасе.",
         baseRir: "База: топ RIR 2,5 · откатные −12–15 %",
       },
       2: {
@@ -115,13 +116,13 @@ export function buildWeekGuide(
       5: {
         title: "Реализация · Rep-out (+3) + RIR 0 на изоляции",
         summary:
-          "Пиковая неделя: на топ-сете базы открыт контролируемый rep-out (до +3 повт. при RIR ≥ 1,0) для фиксации реального роста TM. Изоляция до RIR 0 + LP.",
+          "Пиковая неделя: на топ-сете базы открыт контролируемый rep-out (до +3 повт. при RIR ≥ 1,0) для оценки запаса. Изоляция до RIR 0 + LP.",
         baseRir: "База: топ RIR 1,0 (rep-out +3) · откатные −15 %",
       },
       6: {
         title: "Активная разгрузка DUP v3 (5+1)",
         summary:
-          "Объём −50 % (1 топ + 1 откатный на базе, половина сетов на подсобке), 80–82,5 % ТМ при RIR 4,0. LP и мутации TM отключены; в сушке калории на TDEE.",
+          "Объём −50 % (1 топ + 1 откатный на базе, половина сетов на подсобке), 80–82,5 % ТМ при RIR 4,0. Без дополнительных частичных повторов.",
         baseRir: "База: 80–82,5 % ТМ · RIR 4,0 (без отказа)",
       },
     };
@@ -164,7 +165,7 @@ export function buildWeekGuide(
           : "Плановая разгрузка",
       summary: options.deload
         ? isV2
-          ? "Активная разгрузка цикла 7: база 2×5 (трэп-тяга 2×3) на 75 % ТМ, подсобка и тренажёры — половина подходов и −15 % веса, RIR 4–5. Сбрасывает усталость перед пиковой волной 3."
+          ? "Активная разгрузка цикла 7: база 2×5 (трэп-тяга 2×3) на 75 % ТМ, подсобка и тренажёры — половина подходов и −15 % веса, RIR 4–5. Цель — восстановление перед волной 3."
           : "База идёт на 55–60 % (половина откатных подходов), подсобка и тренажёры — на 65 % и половине подходов с RIR 3–4. После разгрузки волны продолжаются без потери прогресса."
         : position.finished
           ? "Проведи 1 разгрузочную неделю (50–60 % от 1ПМ, половина подходов, без отказа), затем проверь или обнови максимумы и запусти новый цикл."
@@ -229,7 +230,7 @@ export function buildWeekGuide(
     1: {
       title: "Втягивание · круг 1/3 (H / S / M)",
       summary:
-        "Старт волны 1 от 90 % ТМ: тяжёлые S-тройки стоят в Жим 1 (95 % ТМ) и Трэп-тяге (92,5 % ТМ), присед в Ноги 1 — объёмный H (1×6 + 3×10). Оставь 2–3 повтора в запасе, чтобы алгоритм точно откалибровал ТМ.",
+        "Начало первой волны: тяжёлые S-тройки стоят в Жим 1 (95 % ТМ) и Трэп-тяге (92,5 % ТМ), присед в Ноги 1 — объёмный H (1×6 + 3×10). Цель — 2–3 повтора в запасе. В журнал внеси фактический запас.",
     },
     2: {
       title: "Ротация стимулов · круг 2/3 волны 1",
@@ -244,22 +245,22 @@ export function buildWeekGuide(
     4: {
       title: "Волна 2 · Интенсификация (круг 1/3, +2,5 % ТМ)",
       summary:
-        "Старт второй волны: рабочие проценты поднялись до 87,5 / 90 / 97,5 % ТМ (тяжёлая пятёрка на M и тройка на S). ТМ при необходимости уже скорректирован по твоим топ-сетам волны 1.",
+        "Старт второй волны: рабочие проценты поднялись до 87,5 / 90 / 97,5 % ТМ (тяжёлая пятёрка на M и тройка на S). Если менял ТМ, проверь вес перед разминкой.",
     },
     5: {
       title: "Пик объёма волны 2 · круг 2/3",
       summary:
-        "Стимул S снова на Ноги 1 и Жим 2 (97,5 % ТМ), Жим 1 идёт в 1×5 @ 90 % + 3×8 @ 80 %. Контролируй RIR 1,5–2 и отдых 2,5–3,5 мин — впереди активная разгрузка.",
+        `Стимул S на Ноги 1 и Жим 2 (97,5 % ТМ). Жим 1: 1×${LAID_V2_MAIN_MATRIX.M[1].heavyReps} @ ${LAID_V2_MAIN_MATRIX.M[1].heavyPct} % + 3×${LAID_V2_MAIN_MATRIX.M[1].workReps} @ ${formatPct(LAID_V2_MAIN_MATRIX.M[1].workPct)} % ТМ. Цель в тяжёлом подходе — RIR 1,5–2.`,
     },
     6: {
       title: "Завершение интенсификации · круг 3/3",
       summary:
-        "Шестая неделя волны 2 перед разгрузкой. Дотяни чистые повторы без отказа; после этой недели цикл автоматически снизит объём и вес для восстановления ЦНС.",
+        "Последняя неделя второй волны. Дотяни чистые повторы без отказа; после этой недели цикл автоматически снизит объём и вес на разгрузке.",
     },
     7: {
       title: "Выход на пик · волна 3 (круг 1/3, до 100 % ТМ)",
       summary:
-        "После разгрузки стартует пиковая волна 3: 90 / 95 / 100 % ТМ (Жим 1 S — 1×3 @ 100 % ТМ + 3×4 @ 90 %). Усталость сброшена — реализуй накопленную силу.",
+        "После разгрузки стартует пиковая волна 3: 90 / 95 / 100 % ТМ (Жим 1 S — 1×3 @ 100 % ТМ + 3×4 @ 90 %). Ориентируйся на фактический запас повторов.",
     },
     8: {
       title: "Силовой пик · волна 3 (круг 2/3)",
@@ -269,10 +270,9 @@ export function buildWeekGuide(
     9: {
       title: "Финальный круг цикла · реализация силы",
       summary:
-        "Заключительная неделя 10-недельного цикла DUP v2: Ноги 2 (присед S 100 % ТМ), Жим 1 (H 90 % ТМ). После финиша система посчитает итоговый e1RM и предложит стартовый ТМ на новый цикл.",
+        "Заключительная неделя 10-недельного цикла DUP v2: Ноги 2 (присед S 100 % ТМ), Жим 1 (H 90 % ТМ). При достаточном количестве сопоставимых подходов появится оценка 1ПМ для нового цикла.",
     },
   };
-  const v2Rir = LAID_V2_WAVE_RIR[position.wave];
   const baseRirByWave: Record<1 | 2 | 3, string> = isV2
     ? {
         1: `База: топ RIR ${LAID_V2_WAVE_RIR[1].heavyLabel} · откатные RIR ${LAID_V2_WAVE_RIR[1].workLabel}`,
@@ -295,7 +295,7 @@ export function buildWeekGuide(
     summary: info.summary,
     baseRir: baseRirByWave[position.wave],
     auxRir: isV2
-      ? `Подсобка: RIR ${v2Rir.auxLabel} · изоляция RIR ${v2Rir.isoLabel}`
+      ? "Подсобка и изоляция: RIR 2"
       : "Подсобка и тренажёры: RIR 1–2 (RPE 8–9)",
     restSummary: isV2 ? LAID_V2_REST_SUMMARY : LAID_REST_SUMMARY,
     isDeloadWindow: false,
@@ -406,13 +406,15 @@ export function buildExerciseGuidance(
       return {
         role: "lift",
         roleLabel: plan.painFlag ? "База · щадяще" : "База · по RIR",
-        rirLabel: plan.painFlag ? "Цель: RIR 2–3 (без боли)" : "Топ RIR 1–2 · раб. RIR 2",
-        rirPlaceholder: plan.painFlag ? "2–3" : "1–2",
+        rirLabel: plan.painFlag ? "Цель: RIR 2–3 (без боли)" : plan.version === "v2" ? "Цель: RIR 2" : "Топ RIR 1–2 · раб. RIR 2",
+        rirPlaceholder: plan.painFlag ? "2–3" : plan.version === "v2" ? "2" : "1–2",
         restSeconds: 150,
         restLabel: "2–3 мин",
         detail: plan.painFlag
           ? "Щадящий режим: без тяжёлых синглов и боли, ориентируйся на переносимый вес и запас 2–3 повт."
-          : "Прогрессируй по повторениям и запасу RIR 1–2 без привязки к процентам 1ПМ.",
+          : plan.version === "v2" && exerciseId === "row-chest-supported"
+            ? "Веди локти ближе к корпусу и тяни к нижним рёбрам, не отрывая грудь от опоры. Оставь два повтора в запасе."
+            : "Прогрессируй по повторениям и запасу RIR 1–2 без привязки к процентам 1ПМ.",
       };
     }
     const waveRir =
@@ -441,6 +443,21 @@ export function buildExerciseGuidance(
   }
 
   const waveReps = laidAuxReps(day, exerciseId, plan.position.inWave, substitutions, plan.version);
+  if (plan.version === "v2") {
+    const wave = waveReps !== null;
+    const compound = isHeavyCompoundAux(exerciseId);
+    const added = !laidOriginalIds(day, substitutions, plan.version).includes(exerciseId);
+    const restSeconds = wave ? (waveReps <= 4 ? 180 : 120) : compound ? 150 : 90;
+    return {
+      role: wave ? "wave-aux" : added ? "added" : compound ? "compound-aux" : "isolation-aux",
+      roleLabel: wave ? "Волновая подсобка" : compound ? "Подсобка" : "Изоляция",
+      rirLabel: "Цель: RIR 2", rirPlaceholder: "2", restSeconds,
+      restLabel: `${restSeconds} с`,
+      detail: day === "pull1" && exerciseId === "row-chest-supported"
+        ? "Веди локти в стороны под углом 45–60° к корпусу, сохраняя упор грудью. Оставь два повтора в запасе."
+        : `${wave ? `По волне сейчас ${waveReps} повт. ` : ""}Подбери вес так, чтобы осталось два повтора в запасе.`,
+    };
+  }
   if (waveReps !== null) {
     const heavyWave = waveReps <= 4;
     return {
@@ -462,9 +479,9 @@ export function buildExerciseGuidance(
       roleLabel: added ? "Добавлено · база" : "Тяжёлая подсобка",
       rirLabel: "Цель: RIR 1–2 (RPE 8–9)",
       rirPlaceholder: "1–2",
-      restSeconds: plan.version === "v2" ? 150 : 120,
+      restSeconds: 120,
       restLabel: "2–3 мин",
-      detail: "Многосуставная подсобка: не доводи до отказа, оставляй 1–2 чистых повтора в запасе, чтобы не забить ЦНС и поясницу.",
+      detail: "Многосуставная подсобка: не доводи до отказа, оставляй 1–2 чистых повтора в запасе, сохраняя технику движения.",
     };
   }
   return {
@@ -528,11 +545,11 @@ export function buildExerciseSpec(
           exerciseId,
           role: "lift",
           setsLabel: "1 × (10/8/6) + 3 × (12/10/8)",
-          intensityLabel: "Двойная прогрессия · топ RIR 1–2, раб. −10 % · отдых 2–2,5 мин",
-          rirLabel: "Топ RIR 1–2 · раб. RIR 1,5–2",
-          restLabel: "2–2,5 мин",
-          restSeconds: 135,
-          note: "Замена 2-й становой с пола: базовая DUP-тяга с упором грудью без нагрузки на поясницу",
+          intensityLabel: "Двойная прогрессия · RIR 2 · отдых 2,5 мин",
+          rirLabel: "RIR 2",
+          restLabel: "2,5 мин",
+          restSeconds: 150,
+          note: resolvedLiftId === originalLiftId ? "Веди локти ближе к корпусу и тяни к нижним рёбрам, не отрывая грудь от опоры" : undefined,
           added: false,
           ...(resolvedLiftId !== originalLiftId ? { replacedFrom: originalLiftId } : {}),
         };
@@ -542,11 +559,11 @@ export function buildExerciseSpec(
           exerciseId,
           role: "lift",
           setsLabel: "1 × (5/4/3) + 2 × (6/5/4)",
-          intensityLabel: "87,5–97,5 % от ТМ (90 % 1ПМ) · топ RIR 1,5–3 · отдых 3–3,5 мин",
+          intensityLabel: "87,5–97,5 % от ТМ · топ RIR 1–3 · отдых 3–4 мин",
           rirLabel: "Топ RIR 1,5–3 · раб. RIR 2–3",
           restLabel: "3–3,5 мин",
           restSeconds: 195,
-          note: "Центрированная тяга с трэп-грифом снижает момент на L5/S1 и разгружает поясницу",
+          note: resolvedLiftId === originalLiftId ? "Встань по центру трэп-грифа. Фиксируй высоту рукояток при сравнении подходов" : undefined,
           added: false,
           ...(resolvedLiftId !== originalLiftId ? { replacedFrom: originalLiftId } : {}),
         };
@@ -556,11 +573,11 @@ export function buildExerciseSpec(
         exerciseId,
         role: "lift",
         setsLabel: `1 × (6/5–4/3) + ${workSets} × (10–8/8–6/5–4)`,
-        intensityLabel: "85–100 % от ТМ (90 % 1ПМ) · без синглов 1ПМ · отдых 2,5–3 мин",
+        intensityLabel: "85–100 % от ТМ · без одиночных повторов · отдых 3–4 мин",
         rirLabel: "Топ RIR 1–3 · раб. RIR 1,5–3",
         restLabel: "2,5–3 мин",
         restSeconds: 180,
-        note: "Волновая схема DUP v2: H / M / S разнесены в шахматном порядке без перегрузки ЦНС",
+        note: "Объёмные, средние и силовые дни чередуются по неделям",
         added: false,
         ...(resolvedLiftId !== originalLiftId ? { replacedFrom: originalLiftId } : {}),
       };
@@ -590,7 +607,7 @@ export function buildExerciseSpec(
     const compound = !!aux.byWave || isHeavyCompoundAux(exerciseId);
     const restLabel = compound ? "2–3 мин" : "1–1,5 мин";
     const restSeconds = compound ? 120 : 90;
-    const rirLabel = compound ? "RIR 1–2 (RPE 8–9)" : "RIR 1–2 (посл. 0–1)";
+    const rirLabel = version === "v2" ? "RIR 2" : version === "v3" ? "RIR по неделе" : compound ? "RIR 1–2 (RPE 8–9)" : "RIR 1–2 (посл. 0–1)";
     return {
       exerciseId,
       role: aux.byWave ? "wave-aux" : "aux",
@@ -610,8 +627,8 @@ export function buildExerciseSpec(
     exerciseId,
     role: "added",
     setsLabel: `${extra?.sets ?? 3} × ${repsText}`,
-    intensityLabel: "RIR 1–2 (RPE 8–9) · отдых 1–1,5 мин",
-    rirLabel: "RIR 1–2 (посл. 0–1)",
+    intensityLabel: version === "v2" ? "RIR 2 · отдых 90 с" : "RIR 1–2 (RPE 8–9) · отдых 1–1,5 мин",
+    rirLabel: version === "v2" ? "RIR 2" : "RIR 1–2 (посл. 0–1)",
     restLabel: "1–1,5 мин",
     restSeconds: 90,
     note: extra && extra.exerciseId === exerciseId ? extra.note : undefined,

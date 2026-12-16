@@ -4,7 +4,8 @@ import { exerciseById, exerciseForEntry } from "../lib/catalog";
 import type { Exercise, Routine, SetEntry, Workout, WorkoutExercise } from "../lib/types";
 import { AnalyticsFacts, type FactsOptions } from "./AnalyticsFacts";
 import { DeloadEngine } from "./DeloadEngine";
-import { LAID_V2_WAVE_RIR } from "./laidDupData";
+import { isAxialExercise } from "./laidDupData";
+import { LaidV2Progression } from "./LaidV2Progression";
 import { LaidDupPlan, type LaidDay } from "./LaidDupPlan";
 import { MuscleParticipation } from "./MuscleParticipation";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
@@ -442,7 +443,7 @@ export class BiomechanicsEngine {
       for (const e of r.exercises) {
         const def = exerciseForEntry(e) ?? exerciseById(e.exerciseId);
         const setCount = e.sets.filter((s) => !s.warmup).length;
-        if (this.loadClass(def) === "axial_compound") weeklyAxialSets += setCount;
+        if (isAxialExercise(e.exerciseId)) weeklyAxialSets += setCount;
         if (def && (def.familyId === "squat" || def.familyId === "hip-hinge")) {
           weeklyHingeAndSquatSets += setCount;
         }
@@ -461,8 +462,24 @@ export class BiomechanicsEngine {
     }
 
     const topSetFeedback: BiomechanicsSignal[] = [];
-    const first = cycle[0]?.periodization;
-    if (first) {
+    const first = LaidDupPlan.cyclePeriodization(cycle);
+    if (first?.version === "v2") {
+      const pos = LaidDupPlan.weekPosition(first, LaidDupPlan.weekOf(first.startMonday, today));
+      if (!pos.beforeStart && !pos.finished && !LaidDupPlan.isDeloadWeek(first, pos.raw)) {
+        const history = LaidDupPlan.uniqueWorkouts(workouts);
+        for (const lift of ["squat", "bench", "deadlift", "ohp"] as const) {
+          const pair = LaidV2Progression.confirmed(LaidDupPlan.v2LiftSignals(first, history, today, lift, pos.week));
+          if (!pair) continue;
+          const easy = pair[1].status === "up";
+          topSetFeedback.push({
+            id: `laid-${lift}-${pair[1].status}`,
+            severity: easy ? "info" : "warn",
+            title: LaidDupPlan.liftLabel(lift, first.substitutions, "v2"),
+            detail: `Два сопоставимых топ-сета (${pair[0].date} и ${pair[1].date}) ${easy ? "легче" : "тяжелее"} плана. Это наблюдение, а не изменение ТМ.`,
+          });
+        }
+      }
+    } else if (first) {
       const since = trailingWindow(today, 14).from;
       const cycleRoutineIds = new Set(cycle.map((r) => r.id));
       const deduped = new AnalyticsFacts(workouts, {
@@ -477,8 +494,7 @@ export class BiomechanicsEngine {
           w.routineId &&
           cycleRoutineIds.has(w.routineId),
       );
-      let easyTopSets = 0;
-      let missedRepTopSets = 0;
+      const byLift = new Map<string, { easy: Set<string>; missed: Set<string> }>();
 
       for (const w of recent) {
         const routine = cycle.find((r) => r.id === w.routineId);
@@ -488,29 +504,22 @@ export class BiomechanicsEngine {
         const liftEntry = w.exercises.find((e) => e.exerciseId === plan.liftExerciseId);
         const topSet = liftEntry?.sets.find((s) => s.done && !s.warmup);
         if (!topSet) continue;
-        const easyThreshold =
-          plan.version === "v2" ? LAID_V2_WAVE_RIR[plan.position.wave].heavyTarget + 1.0 : 3;
-        if (topSet.rir !== null && topSet.rir >= easyThreshold && topSet.weight >= plan.heavy.weightKg) {
-          easyTopSets += 1;
-        }
-        if (topSet.weight >= plan.heavy.weightKg && topSet.reps < plan.heavy.reps) {
-          missedRepTopSets += 1;
-        }
+        const days = byLift.get(plan.liftExerciseId) ?? { easy: new Set<string>(), missed: new Set<string>() };
+        byLift.set(plan.liftExerciseId, days);
+        if (topSet.weight < plan.heavy.weightKg) continue;
+        if (topSet.reps < plan.heavy.reps) days.missed.add(w.date);
+        else if (topSet.rir !== null && topSet.rir >= 3) days.easy.add(w.date);
       }
-
-      if (missedRepTopSets >= 2) {
+      for (const [id, days] of byLift) {
+        const missed = days.missed.size >= 2;
+        if (!missed && days.easy.size < 2) continue;
         topSetFeedback.push({
-          id: "laid-missed-reps",
-          severity: "warn",
-          title: "Топ-сеты тяжелее плана",
-          detail: `В ${missedRepTopSets} базовых топ-сетах за 2 недели не добраны плановые повторения. Снизь рабочие максимумы на 5 % или включи облегчённый режим.`,
-        });
-      } else if (easyTopSets >= 2) {
-        topSetFeedback.push({
-          id: "laid-easy-topsets",
-          severity: "info",
-          title: "Запас на топ-сетах RIR 3+",
-          detail: "Тяжёлые подходы идут с большим запасом — рабочие максимумы можно аккуратно поднять на 2,5–5 кг.",
+          id: `${missed ? "laid-missed-reps" : "laid-easy-topsets"}-${id}`,
+          severity: missed ? "warn" : "info",
+          title: exerciseById(id)?.name ?? "Топ-сеты",
+          detail: missed
+            ? `За последние две недели в ${days.missed.size} тренировках не хватило повторений до плана. Проверь вес и время отдыха.`
+            : `За последние две недели в ${days.easy.size} тренировках план выполнен с запасом от трёх повторений.`,
         });
       }
     }
@@ -536,7 +545,7 @@ export class BiomechanicsEngine {
       });
     }
 
-    const summary = `Осевая нагрузка цикла: ${weeklyAxialSets} подх./нед. (${weeklyHingeAndSquatSets} присед + тяги).`;
+    const summary = `Осевые упражнения: ${weeklyAxialSets} подх./нед. Приседания и тяги: ${weeklyHingeAndSquatSets} подх./нед. Группы могут пересекаться.`;
     return {
       weeklyAxialSets,
       weeklyHingeAndSquatSets,

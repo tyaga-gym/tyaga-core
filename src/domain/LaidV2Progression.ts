@@ -1,6 +1,6 @@
 import { daysBetween } from "../lib/calendar";
 import { exerciseForEntry } from "../lib/catalog";
-import type { LaidDay, LaidMaxes, RoutinePeriodization, SetEntry, Workout, WorkoutExercise } from "../lib/types";
+import type { LaidDay, LaidMaxes, RoutinePeriodization, SetEntry, V2SetPlan, Workout, WorkoutExercise } from "../lib/types";
 import { LaidV2Log } from "./LaidV2Log";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
 import { equipmentStepKg, roundDownToEquipment, roundToEquipment, type ProgressionInventory } from "./ProgressionEngine";
@@ -8,7 +8,20 @@ import { equipmentStepKg, roundDownToEquipment, roundToEquipment, type Progressi
 export const V2_LIFT_BY_SLOT: Partial<Record<LaidDay, keyof LaidMaxes>> = { legs1: "squat", legs2: "squat", push1: "bench", push2: "ohp", pull1: "deadlift" };
 const WINDOW_DAYS = 28;
 
-export type V2SessionSignal = { id: string; date: string; lift: keyof LaidMaxes; context: string; restTarget: number; delta: number; status: "up" | "down" | "hold" };
+export type V2SessionSignal = Pick<V2SetPlan, "wave" | "stimulus" | "context" | "target"> & {
+  id: string; date: string; lift: keyof LaidMaxes;
+  weight: number; reps: number; rir: number; restSeconds: number; normalRest: boolean;
+  delta: number; estimatedGain: number; status: "up" | "down" | "hold";
+};
+
+export type V2AnchorPoint = {
+  date: string; value: number; comparableCount: number;
+  best: { weight: number; reps: number; rir: number; restSeconds: number };
+};
+
+type Pair = [V2SessionSignal, V2SessionSignal];
+/** Journal facts only. Never persist these as part of a TM stage or treat them as a measured 1RM. */
+export type V2TmEvidence = { pair: Pair; improvedOver?: Pair };
 
 export class LaidV2Progression {
   static regular(workout: Workout): boolean {
@@ -27,16 +40,17 @@ export class LaidV2Progression {
   }
 
   /** One value per actual day, a single execution context, never a lifetime max. */
-  static anchors(workouts: readonly Workout[], reference: WorkoutExercise, since: string, today: string): Array<{ date: string; value: number; comparableCount: number }> {
+  static anchors(workouts: readonly Workout[], reference: WorkoutExercise, since: string, today: string): V2AnchorPoint[] {
     const key = LaidV2Log.context(reference);
     const mode = exerciseForEntry(reference)?.recording.loadMode;
     if (mode !== "total_external" && mode !== "per_implement" && mode !== "machine_stack") return [];
-    const byDate = new Map<string, { date: string; value: number; comparableCount: number }>();
+    const byDate = new Map<string, V2AnchorPoint>();
     for (const w of workouts) {
       if (w.date < since || w.date > today || !this.regular(w)) continue;
       for (const e of w.exercises) {
         if (e.exerciseId !== reference.exerciseId) continue;
         let comparableCount = 0, value = 0;
+        let best: V2AnchorPoint["best"] | undefined;
         for (const s of e.sets) {
           const rir = LaidV2Log.actualRir(s);
           const plan = s.laidV2?.plan;
@@ -44,11 +58,15 @@ export class LaidV2Progression {
             !["normal", "calibration"].includes(plan.mode) || !LaidV2Log.trustedRest(s) || rir === null || rir < 1 || rir > 3 ||
             s.weight <= 0 || s.reps + rir > 12 || (plan.mode === "normal" && !this.loadComparable(e, s))) continue;
           comparableCount++;
-          value = Math.max(value, OneRepMaxFormulas.rirAdjustedEpley(s.weight, s.reps, rir) ?? 0);
+          const estimate = OneRepMaxFormulas.rirAdjustedEpley(s.weight, s.reps, rir) ?? 0;
+          if (estimate > value) {
+            value = estimate;
+            best = { weight: s.weight, reps: s.reps, rir, restSeconds: LaidV2Log.measuredSeconds(s)! };
+          }
         }
-        if (value > 0) {
+        if (best) {
           const old = byDate.get(w.date);
-          if (!old || old.comparableCount < comparableCount || (old.comparableCount === comparableCount && old.value < value)) byDate.set(w.date, { date: w.date, value, comparableCount });
+          if (!old || old.comparableCount < comparableCount || (old.comparableCount === comparableCount && old.value < value)) byDate.set(w.date, { date: w.date, value, comparableCount, best });
         }
       }
     }
@@ -86,8 +104,8 @@ export class LaidV2Progression {
       const plan = set?.laidV2?.plan;
       if (!set || !plan || plan.cycleId !== p.cycleId || plan.scheduledDate < p.startMonday || plan.scheduledDate > today ||
           plan.scheduledDate !== (w.programDate ?? w.date) || V2_LIFT_BY_SLOT[plan.slot] !== lift || plan.week < minWeek ||
-          plan.tmKg !== tm || plan.target.loadKg <= 0 || set.laidV2?.suppressed || plan.mode !== "normal" || plan.index !== 0 || !LaidV2Log.working(entry, set) ||
-          !LaidV2Log.trustedRest(set) || !this.loadComparable(entry, set) || set.reps > 12) continue;
+          plan.effective || plan.tmKg !== tm || plan.target.loadKg <= 0 || set.laidV2?.suppressed || plan.mode !== "normal" || plan.index !== 0 || !LaidV2Log.working(entry, set) ||
+          !LaidV2Log.usableTopRest(set) || !this.loadComparable(entry, set) || set.reps > 12) continue;
       const occurrence = `${plan.slot}:${plan.scheduledDate}`;
       if (occurrences.has(occurrence)) continue;
       occurrences.add(occurrence);
@@ -97,18 +115,51 @@ export class LaidV2Progression {
       const rir = LaidV2Log.actualRir(set);
       if (rir === null) continue;
       const target = plan.target;
-      const delta = this.delta(set.reps, rir, target);
-      const comparableE1rm = OneRepMaxFormulas.epley(LaidV2Log.load(entry, set), set.reps + rir) >= OneRepMaxFormulas.epley(target.loadKg, target.reps + target.rir);
-      const status = delta >= 1.5 && rir > 0 && rir <= 3 && rir >= target.rir - 0.5 && comparableE1rm ? "up"
-        : delta < -1 && LaidV2Log.load(entry, set) <= target.loadKg * 1.01 ? "down" : "hold";
-      results.push({ id, date: w.date, lift, context: plan.context, restTarget: target.restSeconds, delta, status });
+      const reserve = Math.min(rir, 4);
+      const delta = this.delta(set.reps, reserve, target);
+      const load = LaidV2Log.load(entry, set);
+      // A reported large reserve is evidence of ease, not a precise number of extra reps.
+      // Compare against this day's target, not a lifetime best or the previous wave's load.
+      const estimatedGain = OneRepMaxFormulas.epley(load, set.reps + reserve) /
+        OneRepMaxFormulas.epley(target.loadKg, target.reps + target.rir) - 1;
+      const extraReps = set.reps > target.reps && delta >= 1.5 && rir >= target.rir - 0.5;
+      const extraReserve = set.reps >= target.reps && reserve - target.rir >= 1;
+      const up = load >= target.loadKg && rir > 0 && estimatedGain > 0 && (extraReps || extraReserve);
+      const status = up ? "up" : delta < -1 && load <= target.loadKg * 1.01 ? "down" : "hold";
+      results.push({
+        id, date: w.date, lift, stimulus: plan.stimulus, wave: plan.wave, context: plan.context, target,
+        weight: load, reps: set.reps, rir, restSeconds: LaidV2Log.measuredSeconds(set)!, normalRest: LaidV2Log.trustedRest(set),
+        delta, estimatedGain, status,
+      });
     }
     return results;
   }
 
-  static confirmed(signals: readonly V2SessionSignal[]): [V2SessionSignal, V2SessionSignal] | null {
+  static confirmed(signals: readonly V2SessionSignal[]): Pair | null {
     const [a, b] = signals.slice(-2);
-    return a && b && a.context === b.context && Math.max(a.restTarget, b.restTarget) <= 1.35 * Math.min(a.restTarget, b.restTarget) && a.status === b.status && b.status !== "hold" && daysBetween(a.date, b.date) >= 1 && daysBetween(a.date, b.date) <= WINDOW_DAYS ? [a, b] : null;
+    if (!a || !b || a.lift !== b.lift || a.context !== b.context || a.status !== b.status || b.status === "hold") return null;
+    if (Math.max(a.target.restSeconds, b.target.restSeconds) > 1.35 * Math.min(a.target.restSeconds, b.target.restSeconds)) return null;
+    const gap = daysBetween(a.date, b.date);
+    return gap >= 1 && gap <= WINDOW_DAYS ? [a, b] : null;
+  }
+
+  /** Compare actual performance separately from meeting a plan. `signals` already
+   * enforces the same TM, cycle, reset boundary and 28-day window. Match the
+   * latest eligible dates BEFORE testing improvement; never cherry-pick a low. */
+  static evidence(signals: readonly V2SessionSignal[], pair: Pair): V2TmEvidence {
+    const [a, b] = pair;
+    if (b.status !== "up" || !a.normalRest || !b.normalRest) return { pair };
+    const newest = [...signals].reverse();
+    const previous = (current: V2SessionSignal, exclude?: string) => newest.find(s =>
+      s.date < a.date && s.date !== exclude && daysBetween(s.date, current.date) >= 7 &&
+      s.lift === current.lift && s.context === current.context && s.stimulus === current.stimulus && s.normalRest);
+    const priorB = previous(b);
+    const priorA = previous(a, priorB?.date);
+    const better = (now: V2SessionSignal, before: V2SessionSignal) =>
+      now.rir >= before.rir && now.weight >= before.weight && now.reps >= before.reps &&
+      (now.weight > before.weight || now.reps > before.reps);
+    return priorA && priorB && better(a, priorA) && better(b, priorB)
+      ? { pair, improvedOver: [priorA, priorB] } : { pair };
   }
 
   static lastSlotSets(workouts: readonly Workout[], reference: WorkoutExercise, cycleId: string, slot: LaidDay, scheduledDate: string, today: string): SetEntry[] {
@@ -177,14 +228,28 @@ export class LaidV2Progression {
   static restAdvice(entry: WorkoutExercise, set: SetEntry, next: SetEntry): { text: string; rest?: number; decrease?: true } | null {
     const p = set.laidV2?.plan;
     const t = LaidV2Log.target(set), n = LaidV2Log.target(next);
-    if (!p || !t || !n || !LaidV2Log.working(entry, set) || p.mode === "deload" || p.context !== LaidV2Log.context(entry, set)) return null;
+    if (!p || !t || !n || !LaidV2Log.working(entry, set) || p.mode === "deload" || set.laidV2?.suppressed ||
+      next.done || next.warmup || next.laidV2?.startedAt !== undefined || next.laidV2?.suppressed ||
+      next.laidV2?.plan?.mode === "deload" || p.context !== LaidV2Log.context(entry, set) ||
+      p.context !== next.laidV2?.plan?.context || p.context !== LaidV2Log.context(entry, next)) return null;
     const rir = LaidV2Log.actualRir(set);
     const weak = set.reps < t.min || rir === 0;
     const rest = LaidV2Log.restClass(set);
-    if (weak && rest === "short") return { text: "Пауза была короткой. Сначала отдохни по плану, вес пока оставь.", rest: n.restSeconds };
-    if (rir === 0 && set.reps >= t.reps) return { text: "Повторы выполнены без запаса. Не прибавляй вес; остановись раньше в следующем подходе." };
-    if (weak && rir !== null && rest === "normal" && p.index < 2 && this.loadComparable(entry, set)) return { text: "Подход дался тяжело при обычной паузе. Можно облегчить следующий.", decrease: true };
-    if (weak && rir === 0) return { text: "Запаса не осталось. Не прибавляй вес; остановись раньше в следующем подходе." };
+    if (weak && rest === "short") {
+      const restSeconds = Math.min(600, n.restSeconds + (rir === 0 ? 60 : 0));
+      return { text: rir === 0
+        ? "Короткая пауза и ни одного повтора в запасе. Добавь минуту к следующему отдыху или облегчи подход."
+        : "Пауза была короткой. Сначала отдохни по плану, вес пока оставь.", rest: restSeconds };
+    }
+    if (weak && rir !== null && rest === "normal" && p.index < 2 && this.loadComparable(entry, set)) {
+      return { text: rir === 0 ? "Запаса не осталось. Можно облегчить следующий подход, не меняя ТМ."
+        : "Повторов меньше плана при обычной паузе. Можно облегчить следующий подход.", decrease: true };
+    }
+    if (rir === 0) return { text: "Запаса не осталось. Не прибавляй вес; остановись раньше в следующем подходе." };
+    if (weak && rir === null) return { text: "Повторов меньше плана. Укажи запас, чтобы отличить недобор от отказа." };
+    if (set.reps >= t.max && rest === "long" && LaidV2Log.usableTopRest(set) && rir !== null) {
+      return { text: "Пауза была длиннее плана. Топ-сет можно учесть при проверке ТМ, но не как пример обычной паузы." };
+    }
     if (set.reps >= t.max && (rest === "long" || rir === null)) return { text: rest === "long" ? "Пауза была длиннее плана. Подтверди результат при обычном отдыхе." : "Укажи фактический запас, чтобы сравнить с планом." };
     if (set.reps >= t.max && rir !== null && rir >= t.rir && rest === "normal" && this.loadComparable(entry, set)) return { text: "Подход выполнен с запасом. Остальные — по плану; результат учтётся при следующем расчёте." };
     return null;

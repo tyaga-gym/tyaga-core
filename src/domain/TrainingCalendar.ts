@@ -9,23 +9,32 @@ export function calendarWeekday(date: string) {
   return (new Date(date + "T12:00:00Z").getUTCDay() + 6) % 7;
 }
 
-/** Date-only instances of a weekly template. Moves always keep the original occurrence key. */
+/** Date-only schedules. Moves always keep the original occurrence key and phase. */
 export class TrainingCalendar {
-  /** Periodized cycles (e.g. David Laid DUP) do not schedule recurring occurrences before `startMonday`. */
+  private static firstDate(routine: Routine): string | undefined {
+    const cycle = routine.eightDayCycle;
+    return cycle ? addCalendarDays(cycle.start, cycle.day - 1) : LaidDupPlan.periodizationOf(routine)?.startMonday;
+  }
+
+  private static scheduledOn(routine: Routine, date: string): boolean {
+    if (!this.activeOn(routine, date)) return false;
+    const cycle = routine.eightDayCycle;
+    return cycle ? daysBetween(cycle.start, date) % 8 === cycle.day - 1 : routine.days.includes(calendarWeekday(date));
+  }
+
   static activeOn(routine: Routine, date: string): boolean {
-    const start = LaidDupPlan.periodizationOf(routine)?.startMonday;
+    const start = this.firstDate(routine);
     return !start || date >= start;
   }
 
   static onDate(routines: readonly Routine[], date: string): ScheduledTraining[] {
     if (!isCalendarDate(date)) return [];
-    const weekday = calendarWeekday(date);
     return routines.flatMap((routine) => {
       const overrides = routine.occurrenceOverrides ?? [];
       const originals = overrides
         .filter((o) => o.to === date && this.activeOn(routine, o.from))
         .map((o) => o.from);
-      if (this.activeOn(routine, date) && routine.days.includes(weekday) && !overrides.some((o) => o.from === date))
+      if (this.scheduledOn(routine, date) && !overrides.some((o) => o.from === date))
         originals.push(date);
       return originals.sort().map((originalDate) => ({ routine, date, originalDate }));
     });
@@ -49,20 +58,22 @@ export class TrainingCalendar {
       if (!this.completed(slot, workouts)) next = slot;
     };
     for (const routine of routines) {
-      const start = LaidDupPlan.periodizationOf(routine)?.startMonday;
+      const start = this.firstDate(routine);
       const overrides = routine.occurrenceOverrides ?? [];
       const changed = new Set(overrides.map((o) => o.from));
       for (const { from, to } of overrides)
         if (to && to > date && (!start || from >= start)) consider({ routine, date: to, originalDate: from });
-      // Walk each recurring weekday directly rather than scanning every day between moves.
+      // Jump to the next matching slot, then advance by a whole period, even after a skip.
       const earliest = start && start > after ? start : after;
-      const earliestWeekday = calendarWeekday(earliest);
-      for (const day of routine.days) {
-        let candidate = addCalendarDays(earliest, (day - earliestWeekday + 7) % 7);
+      const cycle = routine.eightDayCycle;
+      const period = cycle ? 8 : 7;
+      const phase = cycle ? daysBetween(cycle.start, earliest) % period : calendarWeekday(earliest);
+      for (const day of cycle ? [cycle.day - 1] : routine.days) {
+        let candidate = addCalendarDays(earliest, (day - phase + period) % period);
         while (isCalendarDate(candidate) && (!next || candidate <= next.date)) {
           if (!changed.has(candidate)) consider({ routine, date: candidate, originalDate: candidate });
           if (next?.date === candidate) break;
-          candidate = addCalendarDays(candidate, 7);
+          candidate = addCalendarDays(candidate, period);
         }
       }
     }
@@ -97,7 +108,7 @@ export class TrainingCalendar {
       throw new Error("Проверь дату тренировки");
     const overrides = routine.occurrenceOverrides ?? [];
     const current = overrides.find((o) => o.from === originalDate);
-    if (!current && (!this.activeOn(routine, originalDate) || !routine.days.includes(calendarWeekday(originalDate))))
+    if (!current && !this.scheduledOn(routine, originalDate))
       throw new Error("Этой тренировки больше нет в плане");
     if (this.completed({ routine, originalDate, date: current?.to ?? originalDate }, workouts))
       throw new Error("Выполненную тренировку нельзя перенести или пропустить");

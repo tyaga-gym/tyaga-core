@@ -25,6 +25,21 @@ export interface SessionComparisonResult {
   exercises: SessionExerciseComparison[];
 }
 
+/** Match actual set variants, not just the exercise defaults. */
+function comparableEntries(workout: Workout) {
+  const entries = new Map<string, WorkoutExercise>();
+  for (const entry of workout.exercises) {
+    for (const set of entry.sets) {
+      if (!set.done || set.warmup) continue;
+      const key = ExecutionIdentity.key(entry, set);
+      const group = entries.get(key);
+      if (group) group.sets.push(set);
+      else entries.set(key, ExecutionIdentity.forSet(entry, set));
+    }
+  }
+  return entries;
+}
+
 function bestWorkingSet(entry: WorkoutExercise) {
   const spec = exerciseForEntry(entry)?.recording;
   const kind: SessionExerciseComparison["metricKind"] =
@@ -40,6 +55,16 @@ function bestWorkingSet(entry: WorkoutExercise) {
   );
   if (!working.length) return null;
 
+  // e1RM and set volume have different units. Only fall back to volume when no estimate exists.
+  if (kind === "load") {
+    let strongest: { set: typeof working[number]; e1rm: number } | undefined;
+    for (const set of working) {
+      const e1rm = TrainingVolume.e1rm(set, entry);
+      if (e1rm !== null && (!strongest || e1rm > strongest.e1rm)) strongest = { set, e1rm };
+    }
+    if (strongest) return { ...strongest, kind };
+  }
+
   let best = working[0];
   let bestScore = -Infinity;
   for (const s of working) {
@@ -51,7 +76,7 @@ function bestWorkingSet(entry: WorkoutExercise) {
     } else if (kind === "reps") {
       score = s.reps;
     } else {
-      score = TrainingVolume.e1rm(s, entry) ?? s.weight * Math.max(1, s.reps);
+      score = s.weight * s.reps;
     }
     if (score > bestScore) {
       bestScore = score;
@@ -59,7 +84,7 @@ function bestWorkingSet(entry: WorkoutExercise) {
     }
   }
 
-  return { set: best, kind, e1rm: TrainingVolume.e1rm(best, entry) };
+  return { set: best, kind, e1rm: null };
 }
 
 function formatBestLabel(kind: SessionExerciseComparison["metricKind"], set: WorkoutExercise["sets"][number]): string {
@@ -79,12 +104,7 @@ export class SessionComparison {
     allWorkouts: readonly Workout[] = [],
     timeZone?: string,
   ): SessionComparisonResult | null {
-    const curKeys = new Map<string, WorkoutExercise>();
-    for (const entry of workout.exercises) {
-      if (entry.sets.some((s) => s.done && !s.warmup)) {
-        curKeys.set(ExecutionIdentity.key(entry), entry);
-      }
-    }
+    const curKeys = comparableEntries(workout);
     if (!curKeys.size) return null;
 
     const currentIsDeload = DeloadEngine.isDeloadName(workout.name);
@@ -97,14 +117,9 @@ export class SessionComparison {
         return w.exercises.some((e) => e.sets.some((s) => s.done && !s.warmup));
       })
       .map((w) => {
-        const prevMap = new Map<string, WorkoutExercise>();
+        const prevMap = comparableEntries(w);
         let overlap = 0;
-        for (const e of w.exercises) {
-          if (!e.sets.some((s) => s.done && !s.warmup)) continue;
-          const key = ExecutionIdentity.key(e);
-          prevMap.set(key, e);
-          if (curKeys.has(key)) overlap++;
-        }
+        for (const key of prevMap.keys()) if (curKeys.has(key)) overlap++;
         const sameRoutine = Boolean(workout.routineId && w.routineId === workout.routineId);
         return { workout: w, prevMap, overlap, sameRoutine };
       })
@@ -195,7 +210,7 @@ export class SessionComparison {
       curVol > 0 && prevVol > 0 ? Math.round((curVol - prevVol) * 10) / 10 : null;
     const volumeDeltaPct =
       curVol > 0 && prevVol > 0 ? Math.round(((curVol - prevVol) / prevVol) * 100) : null;
-    const setsDelta = workingSets([workout]) - workingSets([prior]);
+    const setsDelta = workingSets([workout], { timeZone }) - workingSets([prior], { timeZone });
 
     return {
       previousId: prior.id,

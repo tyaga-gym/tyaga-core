@@ -85,6 +85,15 @@ export class LaidV2Log {
     return set.laidV2?.rest?.source === "measured" && this.restClass(set) === "normal";
   }
 
+  /** A top set can still inform a trend after a longer rest. Do not loosen
+   * matching for historical rep ranges, calibration or accessory upgrades. */
+  static usableTopRest(set: SetEntry): boolean {
+    const seconds = this.measuredSeconds(set);
+    const plan = set.laidV2?.plan;
+    if (seconds === undefined || !plan || plan.role !== "top" || set.laidV2?.rest?.source !== "measured" || set.laidV2.rest.interveningWork) return false;
+    return this.restClass(set) !== "short" && seconds <= plan.target.restSeconds * 2;
+  }
+
   /** Invoked by an explicit start tap. Timer deadlines and done→done gaps are never used. */
   static begin(workout: Workout, entry: WorkoutExercise, set: SetEntry, now: number): V2SetLog {
     const prior = workout.exercises.flatMap((e) => e.sets.flatMap((s) =>
