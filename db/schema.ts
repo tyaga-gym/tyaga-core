@@ -531,3 +531,38 @@ export const userPreferences = sqliteTable("user_preferences", {
   payload: text("payload").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });
+
+// Migration 0019: moved from runtime DDL into official migrations
+export const sharedPrograms = sqliteTable("shared_programs", {
+  id: text("id").primaryKey(),
+  ownerId: text("owner_id").notNull(),
+  title: text("title").notNull(),
+  kind: text("kind").notNull(),
+  payload: text("payload").notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const sharedProgramMembers = sqliteTable(
+  "shared_program_members",
+  {
+    programId: text("program_id").notNull(),
+    accountId: text("account_id").notNull(),
+    role: text("role").notNull(),
+    adoptedAt: text("adopted_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.programId, t.accountId] }),
+    index("idx_shared_program_member").on(t.accountId, t.programId),
+  ],
+);
+
+export const exerciseHitlVotes = sqliteTable(
+  "exercise_hitl_votes",
+  {
+    userId: text("user_id").notNull(),
+    canonicalSlug: text("canonical_slug").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.canonicalSlug] })],
+);

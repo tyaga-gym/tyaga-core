@@ -497,7 +497,7 @@ export class SupplementsStore {
     const reminderTime = sanitizeTime(input.reminderTime);
 
     const added: UserSupplement = {
-      id: `sup-custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      id: `sup-custom-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`,
       name: name.slice(0, 80),
       category: input.category,
       dose: this.formatDose(amount, unit),

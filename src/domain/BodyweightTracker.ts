@@ -239,7 +239,7 @@ export class BodyweightTracker {
     }
 
     const newEntry: BodyweightEntry = {
-      id: `bw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: `bw-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
       date: todayDate,
       weightKg: Math.round(weightKg * 10) / 10,
       note: note.trim(),

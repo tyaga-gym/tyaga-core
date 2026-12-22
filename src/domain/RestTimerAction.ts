@@ -1,5 +1,5 @@
 import type { Draft } from "../lib/draft";
-import type { RestAction } from "../services/RestTimerService";
+import type { RestAction } from "../lib/restAction";
 export class RestTimerAction {
   static matches(draft: Draft | null, accountId: string, action: RestAction): draft is Draft {
     if (!draft || draft.editing || action.accountId !== accountId || action.workoutId !== draft.workout.id ||

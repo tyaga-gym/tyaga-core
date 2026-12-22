@@ -3,7 +3,7 @@
 // Targets: Client PWA (offline) & Cloudflare Workers + D1
 // ============================================================================
 
-import type { EnergyStatus } from "./DeloadEngine";
+import type { EnergyStatus } from "../lib/energy";
 import { isCalendarDate, localDate } from "../lib/calendar";
 
 export type { EnergyStatus };

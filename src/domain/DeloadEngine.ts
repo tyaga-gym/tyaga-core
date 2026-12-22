@@ -24,12 +24,8 @@ export type DeloadModeV2 =
   | "intensity_taper"
   | "pivot_recovery";
 
-export type EnergyStatus =
-  | "deficit"
-  | "maintenance"
-  | "optimal_surplus"
-  | "high_surplus"
-  | "unknown";
+import type { EnergyStatus } from "../lib/energy";
+export type { EnergyStatus };
 
 export type DeloadSignalId =
   | "S1_e1rm_drop"
@@ -424,7 +420,7 @@ export class DeloadEngine {
         }, "deload") : s;
         return {
           ...planned,
-          id: `deload-set-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+          id: `deload-set-${Date.now()}-${idx}-${crypto.randomUUID().slice(0, 6)}`,
           weight: scaledWeight,
           ...(scaledAssistance !== undefined ? { assistanceKg: scaledAssistance } : {}),
           rir: s.laidV2?.plan || spec?.type === "duration" ? null : config.targetRir,

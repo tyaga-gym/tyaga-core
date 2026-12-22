@@ -1,0 +1,63 @@
+{
+  "name": "@tyaga-app/core",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "Tyaga domain engines, shared contracts, exercise catalog, and D1/SQLite migrations",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tyaga-app/tyaga-core.git"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "exports": {
+    "./domain/*": "./src/domain/*.ts",
+    "./lib/*": "./src/lib/*.ts",
+    "./data/*": "./src/data/*.ts",
+    "./catalog-data/*": "./data/*",
+    "./schema": "./db/schema.ts",
+    "./drizzle/*": "./drizzle/*"
+  },
+  "files": [
+    "src",
+    "data",
+    "db",
+    "drizzle",
+    "scripts/check-migrations.mjs",
+    "scripts/check-migrations.d.mts",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "typecheck:tests": "tsc -p tsconfig.test.json --noEmit",
+    "lint": "eslint . --max-warnings=0",
+    "test": "tsx --test tests/*.test.ts",
+    "check:migrations": "node scripts/check-migrations.mjs",
+    "check:deps": "node scripts/check-deps.mjs",
+    "build": "npm run check:migrations && npm run typecheck && npm run check:deps",
+    "db:generate": "drizzle-kit generate",
+    "catalog:import": "node scripts/import-wger.mjs && node scripts/localize-wger.mjs && tsx scripts/review-wger.ts"
+  },
+  "dependencies": {
+    "saxes": "^6.0.0"
+  },
+  "peerDependencies": {
+    "drizzle-orm": "^0.45.4"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.4",
+    "@types/sql.js": "^1.16.1",
+    "drizzle-kit": "^0.31.4",
+    "drizzle-orm": "^0.45.4",
+    "eslint": "^10.17.0",
+    "globals": "17.15.0",
+    "sql.js": "^1.17.0",
+    "tsx": "^4.20.5",
+    "typescript": "^5.9.2",
+    "typescript-eslint": "8.74.0"
+  }
+}
