@@ -81,7 +81,7 @@ test("Holding low adherence clears stale 14d intake/balance, grows Kalman P unce
 
   // RED-S safety floor must NOT be bypassed during holding_low_adherence when previousTarget < safetyFloorKcal
   const checkIn = ctrl.computeWeeklyCheckIn(repStale, PROFILE, "cut", {
-    previousTargetKcal: 1800, // dangerously below EA>=30 floor (~2350 kcal)
+    previousTargetKcal: 1700, // dangerously below male EA>=25 floor (~1930 kcal)
     weeksInPhase: 6,
   });
   assert.ok(
@@ -89,7 +89,7 @@ test("Holding low adherence clears stale 14d intake/balance, grows Kalman P unce
     `Expected nextTargetKcal (${checkIn.nextTargetKcal}) >= safetyFloorKcal (${checkIn.safetyFloorKcal})`,
   );
   assert.equal(checkIn.safetyFloorHit, true);
-  assert.ok((checkIn.achievedEaKcalPerKgFfm ?? 0) >= 30.0);
+  assert.ok((checkIn.achievedEaKcalPerKgFfm ?? 0) >= 25.0);
 });
 
 test("1-9 sparse logs preserve Lite energy bridge fallback; duplicate dates do not inflate validLogsLast28; Lite 0 weigh-ins emits 0 hint; future weigh-ins truncated; MacroPeriodizer carbs >= 50g", () => {
@@ -169,6 +169,123 @@ test("1-9 sparse logs preserve Lite energy bridge fallback; duplicate dates do n
   const read = store.readRaw("2026-05-01");
   assert.equal(read?.creatineStartDate, null);
   assert.equal(read?.logs.length, 0);
+});
+
+test("Audit A1/A2/A4/A6/A7: stale weigh-ins do not crash TDEE, Kalman recovers from +750 prior, carb cycling never inverts Push < Rest, creatine washout decays cleanly, dayClosed accepts <800 kcal", () => {
+  const engine = new AdaptiveNutritionEngine();
+  const est = engine.tdeeEstimator;
+  const periodizer = engine.macroPeriodizer;
+  const start = "2026-10-01";
+
+  // A1: 5-day weigh-in gap after mini_cut does not extrapolate flat weight into Kalman
+  const cutWeighIns = Array.from({ length: 25 }, (_, i) => ({
+    date: isoDay(start, i),
+    weightKg: Number((85 - (i * 0.85) / 7).toFixed(2)),
+  }));
+  const cutLogs = Array.from({ length: 30 }, (_, i) => ({
+    date: isoDay(start, i),
+    caloriesKcal: 1865,
+  }));
+  const gapRep = est.estimateTdee(PROFILE, cutWeighIns, cutLogs, "mini_cut", isoDay(start, 29));
+  assert.equal(gapRep.status, "holding_low_adherence");
+  assert.equal(gapRep.netEnergyBalanceKcal, null);
+  assert.ok(gapRep.adaptiveTdeeKcal >= 2700, `Expected no flat-weight TDEE crash, got ${gapRep.adaptiveTdeeKcal}`);
+
+  // A2: +750 prior error converges to maintenance without covariance collapse
+  const highPriorProfile: NutritionProfile = {
+    sex: "male",
+    ageYears: 25,
+    heightCm: 180,
+    weightKg: 80,
+    neatLevel: "very_active",
+    weeklyTrainingSessions: 6,
+  };
+  const flatW = Array.from({ length: 35 }, (_, i) => ({ date: isoDay(start, i), weightKg: 80 }));
+  const maintL = Array.from({ length: 35 }, (_, i) => ({ date: isoDay(start, i), caloriesKcal: 2700 }));
+  const conv = est.estimateTdee(highPriorProfile, flatW, maintL, "maintenance", isoDay(start, 34));
+  const convBridge = engine.energyBridge.deriveEnergyStatus(conv, "unknown");
+  assert.equal(convBridge.energyStatus, "maintenance");
+  assert.equal(convBridge.capacityMultiplier, 1.0);
+  assert.ok(Math.abs(conv.adaptiveTdeeKcal - 2700) <= 100, `Expected convergence within 100 kcal, got ${conv.adaptiveTdeeKcal}`);
+
+  // A4: MacroPeriodizer preserves legs >= pull >= push >= rest even on tight cut (1750 kcal, 90kg/78FFM)
+  const tightDays = (["legs", "pull", "push", "rest"] as const).map((d) =>
+    periodizer.allocateDailyMacros(1750, 90, 78, "male", "cut", d, 2400, true),
+  );
+  assert.ok(tightDays[0].targetKcal >= tightDays[1].targetKcal);
+  assert.ok(tightDays[1].targetKcal >= tightDays[2].targetKcal);
+  assert.ok(tightDays[2].targetKcal >= tightDays[3].targetKcal);
+
+  // A6: Creatine washout avoids phantom +500 kcal TDEE spike, and BodyweightTracker shares adaptive trend
+  const washoutW = [
+    ...Array.from({ length: 14 }, (_, i) => ({ date: isoDay(start, i), weightKg: 80 })),
+    ...Array.from({ length: 28 }, (_, i) => ({
+      date: isoDay(start, 14 + i),
+      weightKg: Number((80 + Math.min(1.6, (i + 1) * 0.12)).toFixed(2)),
+    })),
+    ...Array.from({ length: 21 }, (_, i) => ({
+      date: isoDay(start, 42 + i),
+      weightKg: Number((81.6 - (i + 1) * (1.6 / 21)).toFixed(2)),
+    })),
+  ];
+  const washoutL = Array.from({ length: 63 }, (_, i) => ({ date: isoDay(start, i), caloriesKcal: 2600 }));
+  const washRep = est.estimateTdee(
+    { sex: "male", ageYears: 28, heightCm: 180, weightKg: 80 },
+    washoutW,
+    washoutL,
+    "maintenance",
+    isoDay(start, 62),
+    isoDay(start, 14),
+    isoDay(start, 41),
+  );
+  assert.ok(
+    Math.abs(washRep.adaptiveTdeeKcal - 2600) <= 60,
+    `Expected creatine washout TDEE near 2600, got ${washRep.adaptiveTdeeKcal}`,
+  );
+  const bwTracker = new BodyweightTracker("u-sync-trend", "UTC", {
+    getItem: (k) =>
+      k.startsWith("tyaga-bodyweight:")
+        ? JSON.stringify(washoutW.map((w, i) => ({ id: `w-${i}`, date: w.date, weightKg: w.weightKg, createdAt: i })))
+        : null,
+    setItem: () => {},
+  });
+  const uiTrend = bwTracker.getAdaptiveTrend(isoDay(start, 14), isoDay(start, 41));
+  assert.equal(uiTrend.at(-1)!.emaKg, Math.round(washRep.trendWeightKg * 10) / 10);
+
+  // A7: dayClosed allows legitimate 400–799 kcal day without dropping logs, while <400, unclosed 500, and partial+closed stay excluded
+  const closedLogs = Array.from({ length: 21 }, (_, i) => ({
+    date: isoDay(start, i),
+    caloriesKcal: 500,
+    dayClosed: true,
+  }));
+  const closedRep = est.estimateTdee(PROFILE, flatW.slice(0, 21), closedLogs, "mini_cut", isoDay(start, 20));
+  assert.equal(closedRep.mode, "pro");
+
+  const tooLowClosedLogs = closedLogs.map((l) => ({ ...l, caloriesKcal: 350 }));
+  assert.equal(est.estimateTdee(PROFILE, flatW.slice(0, 21), tooLowClosedLogs, "mini_cut", isoDay(start, 20)).mode, "lite");
+
+  const unclosedLogs = closedLogs.map((l) => ({ date: l.date, caloriesKcal: 500 }));
+  assert.equal(est.estimateTdee(PROFILE, flatW.slice(0, 21), unclosedLogs, "mini_cut", isoDay(start, 20)).mode, "lite");
+
+  const partialAndClosedLogs = closedLogs.map((l) => ({ ...l, partialLog: true }));
+  assert.equal(est.estimateTdee(PROFILE, flatW.slice(0, 21), partialAndClosedLogs, "mini_cut", isoDay(start, 20)).mode, "lite");
+
+  // NutritionStore keeps partialLog and dayClosed mutually exclusive
+  const nutMem = new Map<string, string>();
+  const nutStore = new NutritionStore("u-closed-store", {
+    getItem: (k) => nutMem.get(k) ?? null,
+    setItem: (k, v) => { nutMem.set(k, v); },
+  });
+  const s0 = nutStore.read(isoDay(start, 0));
+  const s1 = nutStore.upsertLog(s0, {
+    date: isoDay(start, 0),
+    caloriesKcal: 500,
+    dayType: "rest",
+    partialLog: true,
+    dayClosed: true,
+  });
+  assert.equal(s1.logs[0].partialLog, true);
+  assert.equal(s1.logs[0].dayClosed, undefined);
 });
 
 test("BodyweightTracker.getNeatVerdict normalizes elapsed days, treats neutral goal neutrally, and SmartCoach reads BodyweightJournal cache", () => {

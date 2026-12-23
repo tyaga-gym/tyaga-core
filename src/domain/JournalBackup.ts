@@ -160,6 +160,12 @@ export class JournalBackup {
       (typeof v.creatineStartDate !== "string" || !isCalendarDate(v.creatineStartDate))
     )
       throw new Error("Проверь дату начала креатина в копии");
+    if (
+      v.creatineStopDate !== undefined &&
+      v.creatineStopDate !== null &&
+      (typeof v.creatineStopDate !== "string" || !isCalendarDate(v.creatineStopDate))
+    )
+      throw new Error("Проверь дату отмены креатина в копии");
     if (v.currentTargetKcal !== undefined && v.currentTargetKcal !== null && !inRange(v.currentTargetKcal, 1000, 7000))
       throw new Error("Проверь целевую калорийность в копии");
     if (v.lastEnergyStatus !== undefined && !VALID_ENERGY.includes(v.lastEnergyStatus as EnergyStatus))
@@ -186,6 +192,7 @@ export class JournalBackup {
         throw new Error("Проверь макросы в дневнике питания копии");
       if (l.dayType !== undefined && !VALID_DAY_TYPES.includes(l.dayType as DupDayType))
         throw new Error("Проверь тип дня питания в копии");
+      const partialLog = Boolean(l.partialLog);
       byDate.set(l.date, {
         date: l.date,
         caloriesKcal: Math.round(l.caloriesKcal as number),
@@ -193,7 +200,8 @@ export class JournalBackup {
         ...(fatG !== undefined ? { fatG } : {}),
         ...(carbsG !== undefined ? { carbsG } : {}),
         dayType: (l.dayType as DupDayType | undefined) ?? "push",
-        partialLog: Boolean(l.partialLog),
+        partialLog,
+        ...(!partialLog && l.dayClosed ? { dayClosed: true } : {}),
       });
     }
     return {
@@ -218,6 +226,7 @@ export class JournalBackup {
       goalMode: v.goalMode as GoalMode,
       phaseStartedDate: v.phaseStartedDate,
       creatineStartDate: (v.creatineStartDate as string | null | undefined) ?? null,
+      ...(typeof v.creatineStopDate === "string" ? { creatineStopDate: v.creatineStopDate } : {}),
       carbCyclingEnabled: v.carbCyclingEnabled !== false,
       currentTargetKcal:
         v.currentTargetKcal === null || v.currentTargetKcal === undefined
@@ -251,7 +260,8 @@ export class JournalBackup {
         (existing.fatG ?? null) === (log.fatG ?? null) &&
         (existing.carbsG ?? null) === (log.carbsG ?? null) &&
         (existing.dayType ?? "push") === (log.dayType ?? "push") &&
-        Boolean(existing.partialLog) === Boolean(log.partialLog)
+        Boolean(existing.partialLog) === Boolean(log.partialLog) &&
+        Boolean(existing.dayClosed && !existing.partialLog) === Boolean(log.dayClosed && !log.partialLog)
       ) {
         same++;
       } else {
@@ -265,6 +275,7 @@ export class JournalBackup {
         goalMode: base.goalMode,
         phaseStartedDate: base.phaseStartedDate,
         creatineStartDate: base.creatineStartDate,
+        ...(base.creatineStopDate ? { creatineStopDate: base.creatineStopDate } : {}),
         carbCyclingEnabled: base.carbCyclingEnabled,
         currentTargetKcal: base.currentTargetKcal,
         lastEnergyStatus: base.lastEnergyStatus,

@@ -5,6 +5,7 @@ import type { Exercise, Routine, SetEntry, Workout, WorkoutExercise } from "../l
 import { AnalyticsFacts, type FactsOptions } from "./AnalyticsFacts";
 import { DeloadEngine } from "./DeloadEngine";
 import { isAxialExercise } from "./laidDupData";
+import { LaidV2Log } from "./LaidV2Log";
 import { LaidV2Progression } from "./LaidV2Progression";
 import { LaidDupPlan, type LaidDay } from "./LaidDupPlan";
 import { MuscleParticipation } from "./MuscleParticipation";
@@ -64,6 +65,7 @@ export interface WeeklyBiomechanicsReport {
   failureSets: number;
   junkSets: number;
   unknownRirSets: number;
+  rirCoverageLow: boolean;
   avgRir: number | null;
   axialHardSets: number;
   avgSfr: number | null;
@@ -106,6 +108,7 @@ const AXIAL_FAMILIES = new Set(["squat", "hip-hinge", "spinal-extension"]);
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const round2 = (n: number) => Math.round(n * 100) / 100;
+const effectiveRir = (s: SetEntry): number | null => LaidV2Log.effectiveRir(s);
 
 /**
  * Биомеханический движок анализа нагрузки.
@@ -117,6 +120,7 @@ export class BiomechanicsEngine {
   static loadClass(exercise: Exercise | undefined): MovementLoadClass {
     if (!exercise) return "compound";
     if (
+      DeloadEngine.axialLoadMultiplier(exercise) >= 1.5 ||
       AXIAL_EXERCISE_IDS.has(exercise.id) ||
       (AXIAL_FAMILIES.has(exercise.familyId) && exercise.recording.loadMode === "total_external")
     ) {
@@ -141,7 +145,8 @@ export class BiomechanicsEngine {
   /** Полный биомеханический профиль одного подхода. */
   static setProfile(entry: WorkoutExercise, set: SetEntry, exercise = exerciseForEntry(entry)): SetBiomechanics {
     const loadClass = this.loadClass(exercise);
-    const effort = OneRepMaxFormulas.setEffortProfile(set.reps, set.rir);
+    const rir = effectiveRir(set);
+    const effort = OneRepMaxFormulas.setEffortProfile(set.reps, rir);
     const fatigueCost = round2(effort.fatigue * this.systemicFactor(loadClass));
     const sfr = fatigueCost > 0 ? round2(effort.stimulus / fatigueCost) : 0;
     const factor =
@@ -151,7 +156,7 @@ export class BiomechanicsEngine {
     const calibratedLoadKg = round1(set.weight * factor);
     const rirAdjustedE1rm =
       exercise?.recording.e1rmEligible && exercise.recording.type !== "duration" && set.weight > 0
-        ? OneRepMaxFormulas.rirAdjustedEpley(set.weight, set.reps, set.rir)
+        ? OneRepMaxFormulas.rirAdjustedEpley(set.weight, set.reps, rir)
         : null;
 
     return {
@@ -160,9 +165,9 @@ export class BiomechanicsEngine {
       fatigueCost,
       sfr,
       repZone: effort.repZone,
-      isHard: AnalyticsFacts.isHard(set),
-      isFailure: set.rir !== null && set.rir === 0,
-      isJunk: set.rir !== null && set.rir >= 5,
+      isHard: rir !== null && rir <= 3,
+      isFailure: rir !== null && rir === 0,
+      isJunk: rir !== null && rir >= 5,
       rirAdjustedE1rm: rirAdjustedE1rm === null ? null : OneRepMaxFormulas.round(rirAdjustedE1rm),
       calibratedLoadKg,
     };
@@ -249,14 +254,15 @@ export class BiomechanicsEngine {
       if (profile.isHard) hardSets += 1;
       if (profile.isFailure) failureSets += 1;
       if (profile.isJunk) junkSets += 1;
-      if (fact.set.rir === null) {
+      const rir = effectiveRir(fact.set);
+      if (rir === null) {
         unknownRirSets += 1;
         rirBands.unknown += 1;
       } else {
-        rirSumAll += fact.set.rir;
+        rirSumAll += rir;
         rirCountAll += 1;
-        if (fact.set.rir <= 2) rirBands.high += 1;
-        else if (fact.set.rir <= 4) rirBands.moderate += 1;
+        if (rir <= 2) rirBands.high += 1;
+        else if (rir <= 4) rirBands.moderate += 1;
         else rirBands.light += 1;
       }
       if (profile.loadClass === "axial_compound") {
@@ -281,8 +287,8 @@ export class BiomechanicsEngine {
         if (profile.isHard) bucket.hardSets += 1;
         if (profile.isFailure) bucket.failureSets += 1;
         if (profile.isJunk) bucket.junkSets += 1;
-        if (fact.set.rir !== null) {
-          bucket.rirSum += fact.set.rir;
+        if (rir !== null) {
+          bucket.rirSum += rir;
           bucket.rirCount += 1;
         }
       }
@@ -340,6 +346,7 @@ export class BiomechanicsEngine {
 
     const signals: BiomechanicsSignal[] = [];
     const workingSets = facts.length;
+    const rirCoverageLow = workingSets >= 4 && rirCountAll / workingSets < 0.5;
     if (workingSets > 0) {
       if (rirCountAll >= 4 && failureSets / rirCountAll >= 0.45) {
         signals.push({
@@ -392,7 +399,14 @@ export class BiomechanicsEngine {
           detail: "Для икроножной нужен вариант на прямых коленях — подъём на носки стоя.",
         });
       }
-      if (!signals.length && rirCountAll >= 3) {
+      if (rirCoverageLow) {
+        signals.push({
+          id: "low-rir-coverage",
+          severity: "info",
+          title: "Мало замеров RIR",
+          detail: `Запас повторов подтверждён в ${rirCountAll} из ${workingSets} подходов — оценка отказов и усталости неполная.`,
+        });
+      } else if (!signals.length && rirCountAll >= 3) {
         signals.push({
           id: "balanced-week",
           severity: "ok",
@@ -413,6 +427,7 @@ export class BiomechanicsEngine {
       failureSets,
       junkSets,
       unknownRirSets,
+      rirCoverageLow,
       avgRir: rirCountAll ? round1(rirSumAll / rirCountAll) : null,
       axialHardSets,
       avgSfr: workingSets ? round2(sfrSum / workingSets) : null,
@@ -507,8 +522,9 @@ export class BiomechanicsEngine {
         const days = byLift.get(plan.liftExerciseId) ?? { easy: new Set<string>(), missed: new Set<string>() };
         byLift.set(plan.liftExerciseId, days);
         if (topSet.weight < plan.heavy.weightKg) continue;
+        const topRir = effectiveRir(topSet);
         if (topSet.reps < plan.heavy.reps) days.missed.add(w.date);
-        else if (topSet.rir !== null && topSet.rir >= 3) days.easy.add(w.date);
+        else if (topRir !== null && topRir >= 3) days.easy.add(w.date);
       }
       for (const [id, days] of byLift) {
         const missed = days.missed.size >= 2;

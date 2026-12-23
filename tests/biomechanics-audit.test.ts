@@ -191,4 +191,31 @@ test("David Laid DUP updates wave-aux reps across weeks, excludes partial ROM fr
   assert.ok(audit.weeklyAxialSets >= 30);
   assert.ok(audit.pullBeforeLegsPairs.length >= 1);
   assert.ok(audit.topSetFeedback.some((s) => s.id === "laid-pull-before-legs"));
+
+  // V2 provenance & rirCoverageLow & unified axial t-bar-row
+  assert.equal(BiomechanicsEngine.loadClass(exerciseById("t-bar-row")), "axial_compound");
+  const unmarkedV2 = makeDone("squat", "2026-11-10", Array.from({ length: 6 }, () => ({ weight: 120, reps: 5, rir: 0 })));
+  for (const s of unmarkedV2.exercises[0].sets) s.laidV2 = {};
+  const bioLow = BiomechanicsEngine.analyzeWeek([unmarkedV2], "2026-11-11", {
+    now: new Date("2026-11-11T12:00:00Z"),
+    timeZone: "UTC",
+  });
+  assert.equal(bioLow.failureSets, 0);
+  assert.equal(bioLow.unknownRirSets, 6);
+  assert.equal(bioLow.rirCoverageLow, true);
+  assert.ok(bioLow.signals.some((s) => s.id === "low-rir-coverage"));
+  assert.ok(!bioLow.signals.some((s) => s.id === "balanced-week"));
+
+  // low-rir-coverage signal stays visible even when another signal (e.g. chest-upper-gap) also triggers
+  const flatBenchLowRir = makeDone(
+    "bench",
+    "2026-11-10",
+    Array.from({ length: 8 }, () => ({ weight: 80, reps: 8, rir: null })),
+  );
+  const bioMixed = BiomechanicsEngine.analyzeWeek([flatBenchLowRir], "2026-11-11", {
+    now: new Date("2026-11-11T12:00:00Z"),
+    timeZone: "UTC",
+  });
+  assert.ok(bioMixed.signals.some((s) => s.id === "chest-upper-gap"));
+  assert.ok(bioMixed.signals.some((s) => s.id === "low-rir-coverage"));
 });

@@ -1,4 +1,5 @@
 import { ExecutionIdentity } from "./ExecutionIdentity";
+import { LaidV2Log } from "./LaidV2Log";
 import { ExecutionProfile } from "./ExecutionProfile";
 import { exerciseForEntry } from "../lib/catalog";
 import { isCalendarDate, localDate } from "../lib/calendar";
@@ -122,13 +123,14 @@ export class AnalyticsFacts {
             continue;
           }
           seen.add(set.id);
-          if (this.options.completedOnly !== false && !set.done) continue;
+          if (this.options.completedOnly !== false && (!set.done || set.droppedBy === "stop_set")) continue;
           const kind = this.options.setKind ?? "working";
           if (kind !== "all" && (kind === "warmup" ? !set.warmup : set.warmup))
             continue;
+          const rir = LaidV2Log.effectiveRir(set);
           if (
             this.options.maxRir !== undefined &&
-            (set.rir === null || set.rir > this.options.maxRir)
+            (rir === null || rir > this.options.maxRir)
           )
             continue;
           sets.push({ workout, entry, set, exercise });
@@ -143,8 +145,9 @@ export class AnalyticsFacts {
   }
 
   /** Единое правило «тяжёлого» подхода во всех аналитических модулях (RIR=null = неизвестно, не тяжело). */
-  static isHard(set: Pick<SetEntry, "rir">): boolean {
-    return set.rir !== null && set.rir <= 3;
+  static isHard(set: Pick<SetEntry, "rir" | "laidV2">): boolean {
+    const rir = LaidV2Log.effectiveRir(set);
+    return rir !== null && rir <= 3;
   }
 
   /** Copies only eligible sets; source records and catalog snapshots stay untouched. */

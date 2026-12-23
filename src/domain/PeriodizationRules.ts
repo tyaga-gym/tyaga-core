@@ -50,11 +50,11 @@ export class PeriodizationRules {
     const p = value;
     if (Object.keys(p).some((key) => !KEYS.includes(key))) return fail("Проверь периодизацию программы");
     if (p.kind !== "laid-dup") return fail("Проверь вид периодизации");
-    let version: "v1" | "v2" | "v3" | undefined;
+    let version: "v1" | "v2" | undefined;
     if (p.version !== undefined) {
-      if (p.version !== "v1" && p.version !== "v2" && p.version !== "v3")
+      if (p.version !== "v1" && p.version !== "v2")
         return fail("Проверь версию периодизации");
-      if (p.version === "v2" || p.version === "v3") version = p.version;
+      if (p.version === "v2") version = p.version;
     }
     const day = PeriodizationRules.DAYS.find((d) => d === p.day);
     if (!day) return fail("Проверь день периодизации");
@@ -129,7 +129,6 @@ export class PeriodizationRules {
       }
       if (seen.size !== p.deloadWeeks.length) return fail("Проверь разгрузочные недели цикла");
       if (seen.size > 0) deloadWeeks = [...seen].sort((a, b) => a - b);
-      else if (version === "v3") deloadWeeks = [];
     }
     const v2TmStages: NonNullable<RoutinePeriodization["v2TmStages"]> = [];
     const v2TmAnchors: NonNullable<RoutinePeriodization["v2TmAnchors"]> = {};

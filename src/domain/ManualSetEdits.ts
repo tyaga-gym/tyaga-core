@@ -32,7 +32,7 @@ export class ManualSetEdits {
     const byId = new Map(edits.filter((e) => e?.before && typeof e.before === "object").map((e) => [e.setId, e]));
     return positions.filter(({ set, entry }) => {
       const edit = byId.get(set.id);
-      return !set.done && edit?.exerciseId === entry.exerciseId &&
+      return !set.done && !set.droppedBy && edit?.exerciseId === entry.exerciseId &&
         fields.some((field) => field in edit.before && edit.before[field] !== value(set, field));
     });
   }

@@ -50,6 +50,8 @@ export interface DailyNutritionLog {
   readonly carbsG?: number;
   readonly dayType?: DupDayType;
   readonly partialLog?: boolean;
+  /** Explicitly marked as a finished day of tracking (allows legitimate <800 kcal days down to 400). */
+  readonly dayClosed?: boolean;
 }
 
 export interface NutritionCheckinRecord {
@@ -199,8 +201,8 @@ export interface NutritionPhaseConfig {
 // --- CONSTANTS (LOCKED PHYSIOLOGICAL PARAMETERS) ---
 
 export const ENERGY_CAPACITY_MULTIPLIER: Readonly<Record<EnergyStatus, number>> = {
-  deficit: 0.80,
-  maintenance: 0.90,
+  deficit: 0.85,
+  maintenance: 1.00,
   optimal_surplus: 1.10,
   high_surplus: 1.15,
   unknown: 1.00,
@@ -416,6 +418,7 @@ export class AdaptiveTdeeEstimator {
     huberKPct = 0.008,
     huberMinKg = 0.60,
     maxGapDays = 7,
+    creatineStopDate?: string | null,
   ): TrendWeightPoint[] {
     if (weighIns.length === 0) return [];
 
@@ -430,6 +433,7 @@ export class AdaptiveTdeeEstimator {
     if (sortedDates.length === 0) return [];
 
     const crDayNum = creatineStartDate ? parseIsoDayNumber(creatineStartDate) : null;
+    const crStopNum = creatineStopDate ? parseIsoDayNumber(creatineStopDate) : null;
     const out: TrendWeightPoint[] = [];
 
     let prevDay = parseIsoDayNumber(sortedDates[0]);
@@ -444,15 +448,19 @@ export class AdaptiveTdeeEstimator {
       const rawW = byDate.get(ds)!;
       const dt = idx > 0 ? Math.max(1, curDay - prevDay) : 1;
 
+      const inWashout =
+        crStopNum !== null && curDay > crStopNum && (crDayNum === null || crStopNum >= crDayNum);
       let crWeight = 0;
-      if (crDayNum !== null) {
+      if (crDayNum !== null && !inWashout) {
         const dCr = curDay - crDayNum;
         if (dCr >= 1 && dCr <= 14) {
           crWeight = 1.0;
-        } else if (dCr >= 15 && dCr <= 21) {
-          crWeight = (22 - dCr) / 8;
+        } else if (dCr >= 15 && dCr <= 28) {
+          crWeight = (29 - dCr) / 15;
         }
       }
+      const washoutDays = inWashout ? curDay - crStopNum! : 0;
+      const activeWashout = inWashout && washoutDays <= 42 && creatineOffset > 0.02;
 
       const effDt = Math.min(dt, maxGapDays);
       const alpha = 1 - (1 - alpha1d) ** effDt;
@@ -467,6 +475,9 @@ export class AdaptiveTdeeEstimator {
 
         if (crWeight >= 0.5 && residual > 0) {
           clipped = Math.min(residual, deltaHuber * 1.5);
+          isOutlier = Math.abs(residual) > deltaHuber * 1.5;
+        } else if (activeWashout && residual < 0) {
+          clipped = Math.max(residual, -deltaHuber * 1.5);
           isOutlier = Math.abs(residual) > deltaHuber * 1.5;
         } else if (Math.abs(residual) > deltaHuber) {
           clipped =
@@ -489,6 +500,13 @@ export class AdaptiveTdeeEstimator {
           const cap = Math.min(maxCrWater, netAboveBaseline);
           const absorbed = Math.min(stepChange * crWeight, Math.max(0, cap - creatineOffset));
           creatineOffset += absorbed;
+        } else if (inWashout && creatineOffset > 0) {
+          if (stepChange < 0) {
+            creatineOffset = Math.max(0, creatineOffset - Math.min(creatineOffset, -stepChange));
+          } else {
+            creatineOffset *= Math.exp(-dt / 21);
+          }
+          if (creatineOffset < 0.02 || washoutDays > 42) creatineOffset = 0;
         }
         metabolicTrend = scaleTrend - creatineOffset;
       } else if (crDayNum !== null && curDay <= crDayNum) {
@@ -504,7 +522,7 @@ export class AdaptiveTdeeEstimator {
         residualKg: roundDecimals(residual, 3),
         clippedResidualKg: roundDecimals(clipped, 3),
         isOutlier,
-        inCreatineWindow: crWeight > 0,
+        inCreatineWindow: crWeight > 0 || activeWashout,
       });
 
       prevDay = curDay;
@@ -520,10 +538,19 @@ export class AdaptiveTdeeEstimator {
     goalMode: GoalMode = "maintenance",
     asOfDate?: string | null,
     creatineStartDate?: string | null,
+    creatineStopDate?: string | null,
   ): TdeeEstimateReport {
     const prior = this.estimatePriorTdee(profile);
     const scopedWeighIns = asOfDate ? weighIns.filter((w) => w.date <= asOfDate) : weighIns;
-    const trendSeries = this.computeTrendWeight(scopedWeighIns, creatineStartDate);
+    const trendSeries = this.computeTrendWeight(
+      scopedWeighIns,
+      creatineStartDate,
+      0.15,
+      0.008,
+      0.6,
+      7,
+      creatineStopDate,
+    );
 
     if (trendSeries.length === 0) {
       return {
@@ -589,6 +616,7 @@ export class AdaptiveTdeeEstimator {
       }
     }
     const lastKi = knownIndices[knownIndices.length - 1];
+    const staleDays = Math.max(0, totalDays - 1 - lastKi);
     for (let i = lastKi + 1; i < totalDays; i++) {
       metInterp[i] = metInterp[lastKi];
       scaleInterp[i] = scaleInterp[lastKi];
@@ -606,7 +634,8 @@ export class AdaptiveTdeeEstimator {
       if (!isCalendarDate(log.date)) continue;
       const ld = parseIsoDayNumber(log.date);
       if (ld > endDay) continue;
-      const isValid = log.caloriesKcal >= 800 && !log.partialLog;
+      const minKcal = log.dayClosed ? 400 : 800;
+      const isValid = log.caloriesKcal >= minKcal && !log.partialLog;
       nutByDate.set(log.date, {
         kcal: log.caloriesKcal,
         isValid,
@@ -622,12 +651,11 @@ export class AdaptiveTdeeEstimator {
       }
     }
 
-    const latestIdx = totalDays - 1;
-    const lookback = Math.min(14, latestIdx);
-    const latestScale = scaleInterp[latestIdx];
-    const latestMet = metInterp[latestIdx];
-    const prevMet = metInterp[latestIdx - lookback];
-    const rateKgPerWeek = lookback >= 7 ? ((latestMet - prevMet) / lookback) * 7 : 0;
+    const rateLookback = Math.min(14, lastKi);
+    const latestScale = scaleInterp[lastKi];
+    const latestMet = metInterp[lastKi];
+    const prevMet = metInterp[lastKi - rateLookback];
+    const rateKgPerWeek = rateLookback >= 7 ? ((latestMet - prevMet) / rateLookback) * 7 : 0;
     const ratePctPerWeek = latestScale > 0 ? (rateKgPerWeek / latestScale) * 100 : 0;
 
     const tailStart = Math.max(0, totalDays - 21);
@@ -638,8 +666,11 @@ export class AdaptiveTdeeEstimator {
     const spanDays =
       parseIsoDayNumber(trendSeries[trendSeries.length - 1].date) -
       parseIsoDayNumber(trendSeries[0].date);
-    const liteConf =
+    let liteConf =
       weighIns21d >= 6 && spanDays >= 12 ? Math.min(0.85, (weighIns21d / 14) * 0.85) : 0.20;
+    if (staleDays > 7) {
+      liteConf = Math.min(liteConf, 0.25);
+    }
 
     // LITE MODE DEGRADATION (0 valid calorie logs in last 28 days)
     if (validLogsLast28 === 0) {
@@ -661,14 +692,19 @@ export class AdaptiveTdeeEstimator {
       };
     }
 
-    // PRO MODE: 1D Recursive Kalman Filter (O(N))
+    // PRO MODE: 1D Recursive Kalman Filter (O(N)), stopping at the last actual weigh-in (lastKi)
     let tdee = prior.priorTdeeKcal;
     let P = 280 ** 2;
     const Q = 26 ** 2;
     const SIGMA_MEAS = 210;
+    const OVERLAP_NOISE_FACTOR = 2.5;
     const MAX_DAILY_DRIFT = 25;
     const W = 14;
-    const phaseDensity = PHASE_CONFIG[goalMode].kcalPerKg;
+    const leanBulkRhoByLevel: Record<TrainingLevel, number> = {
+      novice: 6000,
+      intermediate: 6400,
+      advanced: 6800,
+    };
 
     let status: TdeeStatus = "cold_start";
     let updatesCount = 0;
@@ -676,7 +712,7 @@ export class AdaptiveTdeeEstimator {
     let lastAdherence = 0;
     const tdeeHistory: TdeeHistoryPoint[] = [];
 
-    for (let i = W; i < totalDays; i++) {
+    for (let i = W; i <= lastKi; i++) {
       let valid14Count = 0;
       let valid7Count = 0;
       let weighins14 = 0;
@@ -734,22 +770,32 @@ export class AdaptiveTdeeEstimator {
       lastAvgIn = avgIn14;
 
       const deltaW = metInterp[i] - metInterp[i - W];
-      const usePhaseDensity =
-        (goalMode === "lean_bulk" && deltaW >= 0) ||
-        ((goalMode === "cut" || goalMode === "mini_cut") && deltaW <= 0) ||
-        goalMode === "maintenance" ||
-        goalMode === "recomp";
-      const effDensity = usePhaseDensity ? phaseDensity : 7700;
+      let effDensity = 7700;
+      if (goalMode === "lean_bulk") {
+        const rho = leanBulkRhoByLevel[profile.trainingLevel ?? "intermediate"];
+        const sig = 1 / (1 + Math.exp(-8 * (deltaW - 0.25)));
+        effDensity = 7700 + (rho - 7700) * sig;
+      } else if (goalMode === "cut") {
+        const sig = 1 / (1 + Math.exp(-8 * (-deltaW - 0.25)));
+        effDensity = 7700 + (8200 - 7700) * sig;
+      }
       const tdeeObs = avgIn14 - (deltaW * effDensity) / W;
 
       const pPred = P + Q;
       const weighinFactor = Math.min(1, weighins14 / 10);
-      const R = (SIGMA_MEAS ** 2) / Math.max(0.35, adherence14 * weighinFactor);
+      const missingPenalty = valid14Count < 12 ? 1 + 0.2 * (14 - valid14Count) : 1;
+      const R =
+        (OVERLAP_NOISE_FACTOR * missingPenalty * SIGMA_MEAS ** 2) /
+        Math.max(0.35, adherence14 * weighinFactor);
       const K = clamp(pPred / (pPred + R), 0.06, 0.30);
 
-      const clampedStep = clamp(K * (tdeeObs - tdee), -MAX_DAILY_DRIFT, MAX_DAILY_DRIFT);
+      const innov = tdeeObs - tdee;
+      const maxDrift = updatesCount < 14 ? 45 : MAX_DAILY_DRIFT;
+      const clampedStep = clamp(K * innov, -maxDrift, maxDrift);
+      const kEff = Math.abs(innov) > 1e-6 ? clamp(clampedStep / innov, 0, 1) : K;
       tdee = clamp(tdee + clampedStep, 1000, 6500);
-      P = (1 - K) * pPred;
+      // Joseph-form covariance update avoids collapsing SD when step drift is clamped
+      P = (1 - kEff) * (1 - kEff) * pPred + kEff * kEff * R;
       updatesCount++;
       status = updatesCount >= 14 ? "converged" : "calibrating";
 
@@ -757,9 +803,17 @@ export class AdaptiveTdeeEstimator {
         date: calDays[i],
         tdee: roundDecimals(tdee, 1),
         tdeeObs: roundDecimals(tdeeObs, 1),
-        K: roundDecimals(K, 3),
+        K: roundDecimals(kEff, 3),
         status,
       });
+    }
+
+    if (staleDays > 4) {
+      status = "holding_low_adherence";
+      lastAvgIn = null;
+      if (updatesCount > 0) {
+        P = Math.min(400 ** 2, P + staleDays * Q);
+      }
     }
 
     let conf = 0;
@@ -810,7 +864,7 @@ export class NutritionPhaseController {
     const level = profile.trainingLevel ?? "intermediate";
     const targetRatePct = cfg.ratePctByLevel[level];
     const trendW = tdeeReport.trendWeightKg;
-    const { ffmKg, bmrKcal, avgDailyEeeKcal, estimatedBfPct } = tdeeReport.prior;
+    const { ffmKg, bmrKcal, estimatedBfPct } = tdeeReport.prior;
     const priorTdee = tdeeReport.priorTdeeKcal;
     const adaptiveTdee = tdeeReport.adaptiveTdeeKcal;
     const actualRatePct = tdeeReport.ratePctPerWeek;
@@ -827,8 +881,18 @@ export class NutritionPhaseController {
     }
     const goalDelta = clamp(rawGoalDelta, cfg.deltaBounds[0], cfg.deltaBounds[1]);
 
-    // Hard IOC 2023 RED-S Safety Floor (EA >= 30 kcal/kg FFM/day)
-    const eaFloor = 30.0 * ffmKg + avgDailyEeeKcal;
+    // IOC 2023 RED-S Safety Floor: differentiated by sex & phase, using net exercise cost scaled by FFM
+    const sessionsWk = profile.weeklyTrainingSessions ?? 5.25;
+    const netDailyEeeKcal = roundDecimals((3.2 * ffmKg * sessionsWk) / 7, 1);
+    const eaFactor =
+      profile.sex === "female"
+        ? goalMode === "mini_cut" && weeksInPhase <= 4
+          ? 27.0
+          : 30.0
+        : goalMode === "mini_cut"
+          ? 22.0
+          : 25.0;
+    const eaFloor = eaFactor * ffmKg + netDailyEeeKcal;
     const bmrFloor = 0.95 * bmrKcal;
     const sexFloor = profile.sex === "male" ? 1500 : 1200;
     const safetyFloorKcal = ceilTo(Math.max(eaFloor, bmrFloor, sexFloor), 10);
@@ -918,7 +982,7 @@ export class NutritionPhaseController {
         actualRatePctPerWeek: actualRatePct,
         safetyFloorKcal,
         safetyFloorHit: floorEnforced || heldTarget <= safetyFloorKcal,
-        achievedEaKcalPerKgFfm: roundDecimals((heldTarget - avgDailyEeeKcal) / ffmKg, 1),
+        achievedEaKcalPerKgFfm: roundDecimals((heldTarget - netDailyEeeKcal) / ffmKg, 1),
         neatPlateauDetected: false,
         dietBreakRecommended,
         dietBreakReason,
@@ -971,7 +1035,7 @@ export class NutritionPhaseController {
       tdeeDriftPct: roundDecimals(tdeeDriftPct * 100, 1),
       safetyFloorKcal,
       safetyFloorHit,
-      achievedEaKcalPerKgFfm: roundDecimals((nextTarget - avgDailyEeeKcal) / ffmKg, 1),
+      achievedEaKcalPerKgFfm: roundDecimals((nextTarget - netDailyEeeKcal) / ffmKg, 1),
       neatPlateauDetected,
       dietBreakRecommended,
       dietBreakReason,
@@ -1060,11 +1124,33 @@ export class MacroPeriodizer {
         sum4 += rounded4[k];
       }
 
-      // Exact 4-day zero-sum residual correction on neutral Push day
+      // Exact 4-day zero-sum residual correction while preserving legs >= pull >= push >= rest >= 50g
       const exact4CarbSum = Math.max(200, roundTo((baseKcal * 4 - fixedKcal * 4) / 4, 5));
-      const remG = exact4CarbSum - sum4;
-      if (Math.abs(remG) >= 5) {
-        rounded4.push = Math.max(50, rounded4.push + remG);
+      let remG = exact4CarbSum - sum4;
+      const preservesOrder = () =>
+        rounded4.legs >= rounded4.pull &&
+        rounded4.pull >= rounded4.push &&
+        rounded4.push >= rounded4.rest;
+      const addOrder: readonly ("push" | "pull" | "legs" | "rest")[] =
+        scaleK === 0 ? ["legs", "pull", "push", "rest"] : ["push", "pull", "legs", "rest"];
+      const subOrder: readonly ("legs" | "pull" | "push" | "rest")[] =
+        scaleK === 0 ? ["rest", "push", "pull", "legs"] : ["push", "pull", "legs", "rest"];
+      let guardSteps = 0;
+      while (Math.abs(remG) >= 5 && guardSteps < 200) {
+        guardSteps++;
+        const step = remG > 0 ? 5 : -5;
+        let applied = false;
+        for (const k of step > 0 ? addOrder : subOrder) {
+          if (rounded4[k] + step < 50) continue;
+          rounded4[k] += step;
+          if (preservesOrder()) {
+            remG -= step;
+            applied = true;
+            break;
+          }
+          rounded4[k] -= step;
+        }
+        if (!applied) break;
       }
       carbsG = rounded4[dayType];
     } else {
@@ -1089,6 +1175,56 @@ export class MacroPeriodizer {
 // MODULE 3: EnergyStatusBridge -> DeloadEngine v2
 // ============================================================================
 
+function classifyWithHysteresis(
+  value: number,
+  previousStatus: EnergyStatus,
+  thDef: number,
+  thOpt: number,
+  thHigh: number,
+  hysteresis: number,
+): { status: EnergyStatus; rawStatus: EnergyStatus } {
+  const rawStatus: EnergyStatus =
+    value <= thDef
+      ? "deficit"
+      : value < thOpt
+        ? "maintenance"
+        : value < thHigh
+          ? "optimal_surplus"
+          : "high_surplus";
+  let status: EnergyStatus;
+  if (previousStatus === "deficit") {
+    status =
+      value < thDef + hysteresis
+        ? "deficit"
+        : value < thOpt
+          ? "maintenance"
+          : value < thHigh
+            ? "optimal_surplus"
+            : "high_surplus";
+  } else if (previousStatus === "optimal_surplus") {
+    status =
+      value <= thDef
+        ? "deficit"
+        : value < thOpt - hysteresis
+          ? "maintenance"
+          : value >= thHigh
+            ? "high_surplus"
+            : "optimal_surplus";
+  } else if (previousStatus === "high_surplus") {
+    status =
+      value <= thDef
+        ? "deficit"
+        : value < thOpt - hysteresis
+          ? "maintenance"
+          : value < thHigh - hysteresis
+            ? "optimal_surplus"
+            : "high_surplus";
+  } else {
+    status = rawStatus;
+  }
+  return { status, rawStatus };
+}
+
 export class EnergyStatusBridge {
   public deriveEnergyStatus(
     tdeeReport: TdeeEstimateReport,
@@ -1105,55 +1241,12 @@ export class EnergyStatusBridge {
 
     if (tdeeReport.mode === "pro" && tdeeReport.netEnergyBalanceKcal !== null) {
       const net = tdeeReport.netEnergyBalanceKcal;
-      const H = 50;
-      let status: EnergyStatus;
-
-      if (previousStatus === "deficit") {
-        status =
-          net < -175 + H
-            ? "deficit"
-            : net < 125
-              ? "maintenance"
-              : net < 425
-                ? "optimal_surplus"
-                : "high_surplus";
-      } else if (previousStatus === "optimal_surplus") {
-        status =
-          net <= -175
-            ? "deficit"
-            : net < 125 - H
-              ? "maintenance"
-              : net >= 425
-                ? "high_surplus"
-                : "optimal_surplus";
-      } else if (previousStatus === "high_surplus") {
-        status =
-          net <= -175
-            ? "deficit"
-            : net < 125 - H
-              ? "maintenance"
-              : net < 425 - H
-                ? "optimal_surplus"
-                : "high_surplus";
-      } else {
-        status =
-          net <= -175
-            ? "deficit"
-            : net < 125
-              ? "maintenance"
-              : net < 425
-                ? "optimal_surplus"
-                : "high_surplus";
-      }
-
-      const rawStatus: EnergyStatus =
-        net <= -175
-          ? "deficit"
-          : net < 125
-            ? "maintenance"
-            : net < 425
-              ? "optimal_surplus"
-              : "high_surplus";
+      const tdeeRef = Math.max(1200, tdeeReport.adaptiveTdeeKcal || tdeeReport.priorTdeeKcal || 2400);
+      const thDef = -0.07 * tdeeRef;
+      const thOpt = 0.05 * tdeeRef;
+      const thHigh = 0.15 * tdeeRef;
+      const H = clamp(Math.round(0.018 * tdeeRef), 25, 80);
+      const { status, rawStatus } = classifyWithHysteresis(net, previousStatus, thDef, thOpt, thHigh, H);
 
       return {
         energyStatus: status,
@@ -1165,55 +1258,7 @@ export class EnergyStatusBridge {
 
     // LITE MODE BRIDGE (from metabolic trend weight rate %BW/week)
     const rate = tdeeReport.ratePctPerWeek;
-    const HR = 0.06;
-    let status: EnergyStatus;
-
-    if (previousStatus === "deficit") {
-      status =
-        rate < -0.20 + HR
-          ? "deficit"
-          : rate < 0.12
-            ? "maintenance"
-            : rate < 0.50
-              ? "optimal_surplus"
-              : "high_surplus";
-    } else if (previousStatus === "optimal_surplus") {
-      status =
-        rate <= -0.20
-          ? "deficit"
-          : rate < 0.12 - HR
-            ? "maintenance"
-            : rate >= 0.50
-              ? "high_surplus"
-              : "optimal_surplus";
-    } else if (previousStatus === "high_surplus") {
-      status =
-        rate <= -0.20
-          ? "deficit"
-          : rate < 0.12 - HR
-            ? "maintenance"
-            : rate < 0.50 - HR
-              ? "optimal_surplus"
-              : "high_surplus";
-    } else {
-      status =
-        rate <= -0.20
-          ? "deficit"
-          : rate < 0.12
-            ? "maintenance"
-            : rate < 0.50
-              ? "optimal_surplus"
-              : "high_surplus";
-    }
-
-    const rawStatus: EnergyStatus =
-      rate <= -0.20
-        ? "deficit"
-        : rate < 0.12
-          ? "maintenance"
-          : rate < 0.50
-            ? "optimal_surplus"
-            : "high_surplus";
+    const { status, rawStatus } = classifyWithHysteresis(rate, previousStatus, -0.20, 0.12, 0.50, 0.06);
 
     return {
       energyStatus: status,
@@ -1242,6 +1287,7 @@ export class AdaptiveNutritionEngine {
     todayDayType: DupDayType;
     asOfDate?: string | null;
     creatineStartDate?: string | null;
+    creatineStopDate?: string | null;
     previousStatus?: EnergyStatus;
     checkInOptions?: WeeklyCheckInOptions;
     enableCarbCycling?: boolean;
@@ -1258,6 +1304,7 @@ export class AdaptiveNutritionEngine {
       params.goalMode,
       params.asOfDate,
       params.creatineStartDate,
+      params.creatineStopDate,
     );
     const checkIn = this.phaseController.computeWeeklyCheckIn(
       tdee,
@@ -1296,6 +1343,7 @@ export interface NutritionState {
   goalMode: GoalMode;
   phaseStartedDate: string; // ISO YYYY-MM-DD
   creatineStartDate: string | null;
+  creatineStopDate?: string | null;
   carbCyclingEnabled: boolean;
   currentTargetKcal: number | null;
   lastEnergyStatus: EnergyStatus;
@@ -1423,6 +1471,10 @@ export class NutritionStore {
         typeof parsed.creatineStartDate === "string" && isCalendarDate(parsed.creatineStartDate)
           ? parsed.creatineStartDate
           : null;
+      const creatineStopDate =
+        typeof parsed.creatineStopDate === "string" && isCalendarDate(parsed.creatineStopDate)
+          ? parsed.creatineStopDate
+          : null;
       const currentTargetKcal =
         typeof parsed.currentTargetKcal === "number" &&
         Number.isFinite(parsed.currentTargetKcal) &&
@@ -1463,6 +1515,7 @@ export class NutritionStore {
                   : undefined,
               dayType: l.dayType && VALID_DAY_TYPES.has(l.dayType) ? l.dayType : "push",
               partialLog: Boolean(l.partialLog),
+              ...(!l.partialLog && l.dayClosed ? { dayClosed: true } : {}),
             }))
             .sort((a, b) => a.date.localeCompare(b.date))
         : [];
@@ -1483,6 +1536,7 @@ export class NutritionStore {
         goalMode,
         phaseStartedDate,
         creatineStartDate,
+        ...(creatineStopDate ? { creatineStopDate } : {}),
         carbCyclingEnabled: parsed.carbCyclingEnabled !== false,
         currentTargetKcal,
         lastEnergyStatus,
@@ -1521,6 +1575,7 @@ export class NutritionStore {
       carbsG: log.carbsG !== undefined ? Math.round(Math.max(0, log.carbsG)) : undefined,
       dayType: log.dayType ?? "push",
       partialLog: Boolean(log.partialLog),
+      ...(!log.partialLog && log.dayClosed ? { dayClosed: true } : {}),
     });
     nextLogs.sort((a, b) => a.date.localeCompare(b.date));
     return this.save({ ...state, logs: nextLogs });

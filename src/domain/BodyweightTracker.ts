@@ -1,4 +1,5 @@
 import { localDate, browserTimeZone, addCalendarDays } from "../lib/calendar";
+import { AdaptiveTdeeEstimator } from "./AdaptiveNutritionEngine";
 /**
  * BodyweightTracker
  *
@@ -80,8 +81,9 @@ export class BodyweightTracker {
   }
 
   /**
-   * Возвращает BodyweightTracker, подключённый к актуальному локальному кэшу BodyweightJournal
-   * (`tyaga-bodyweight-sync:<accountId>`) с безопасным фолбэком на legacy-хранилище.
+   * Возвращает BodyweightTracker из кэша BodyweightJournal.
+   * Если есть cloud binding, читается только его снимок; без binding используются
+   * unbound/offline-кэши с безопасным фолбэком на legacy-хранилище.
    */
   public static fromSyncedCache(
     accountId: string,
@@ -90,32 +92,45 @@ export class BodyweightTracker {
   ): BodyweightTracker {
     const backing = storage !== undefined ? storage : (typeof localStorage === "undefined" ? null : localStorage);
     if (!backing) return new BodyweightTracker(accountId, timeZone);
+    let bound: string | null = null;
     try {
-      const bound = backing.getItem(`tyaga-bodyweight-bound:${accountId}`);
-      const candidateKeys = [
-        `tyaga-bodyweight-sync:${accountId}`,
-        ...(bound ? [`tyaga-bodyweight-sync:${accountId}:cloud:${bound}`] : []),
-        `tyaga-bodyweight-sync:${accountId}:cloud:offline`,
-      ];
+      bound = backing.getItem(`tyaga-bodyweight-bound:${accountId}`);
+      const candidateKeys = bound
+        ? [`tyaga-bodyweight-sync:${accountId}:cloud:${bound}`]
+        : [
+            `tyaga-bodyweight-sync:${accountId}`,
+            `tyaga-bodyweight-sync:${accountId}:cloud:offline`,
+          ];
       for (const key of candidateKeys) {
-        const raw = backing.getItem(key);
-        if (!raw) continue;
-        const parsed = JSON.parse(raw) as { entries?: unknown; goal?: unknown };
-        if (parsed && Array.isArray(parsed.entries)) {
-          const entriesJson = JSON.stringify(parsed.entries);
-          const goalJson = JSON.stringify(
-            parsed.goal && typeof parsed.goal === "object"
-              ? parsed.goal
-              : { targetWeightKg: null, startWeightKg: null },
-          );
-          return new BodyweightTracker(accountId, timeZone, {
-            getItem: (k) => (k.includes("-goal:") ? goalJson : entriesJson),
-            setItem: () => {},
-          });
+        try {
+          const raw = backing.getItem(key);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw) as { entries?: unknown; goal?: unknown };
+          if (parsed && Array.isArray(parsed.entries)) {
+            const entriesJson = JSON.stringify(parsed.entries);
+            const goalJson = JSON.stringify(
+              parsed.goal && typeof parsed.goal === "object"
+                ? parsed.goal
+                : { targetWeightKg: null, startWeightKg: null },
+            );
+            return new BodyweightTracker(accountId, timeZone, {
+              getItem: (k) => (k.includes("-goal:") ? goalJson : entriesJson),
+              setItem: () => {},
+            });
+          }
+        } catch {
+          // Continue to the next cache candidate if this entry is unreadable.
         }
       }
     } catch {
-      // Fallback to legacy tracker below
+      // Fallback to legacy tracker below when the binding marker itself is unreadable.
+    }
+    if (bound) {
+      const emptyGoal = JSON.stringify({ targetWeightKg: null, startWeightKg: null });
+      return new BodyweightTracker(accountId, timeZone, {
+        getItem: (k) => (k.includes("-goal:") ? emptyGoal : "[]"),
+        setItem: () => {},
+      });
     }
     return new BodyweightTracker(accountId, timeZone, backing);
   }
@@ -258,6 +273,8 @@ export class BodyweightTracker {
   }
 
   /**
+   * @deprecated Prefer `getAdaptiveTrend()` for UI/adaptive TDEE alignment (Huber-EWMA + creatine masking).
+   * Retained for existing legacy callers and public EMA unit contracts; remove only after migrating all callers/tests.
    * Calculates Exponential Moving Average (EMA) to smooth out daily water weight fluctuations.
    * alpha defaults to 0.25 (~7-day smoothing factor).
    */
@@ -289,6 +306,26 @@ export class BodyweightTracker {
     }
 
     return result;
+  }
+
+  /**
+   * Unified Huber-smoothed weight trend matching AdaptiveTdeeEstimator (creatine-aware).
+   */
+  public getAdaptiveTrend(
+    creatineStartDate?: string | null,
+    creatineStopDate?: string | null,
+  ): BodyweightTrendPoint[] {
+    const entries = this.getEntries();
+    if (!entries.length) return [];
+    const noteByDate = new Map(entries.map((e) => [e.date, e.note]));
+    return new AdaptiveTdeeEstimator()
+      .computeTrendWeight(entries, creatineStartDate, 0.15, 0.008, 0.6, 7, creatineStopDate)
+      .map((pt) => ({
+        date: pt.date,
+        weightKg: pt.rawKg,
+        emaKg: Math.round(pt.scaleTrendKg * 10) / 10,
+        note: noteByDate.get(pt.date),
+      }));
   }
 
   /**

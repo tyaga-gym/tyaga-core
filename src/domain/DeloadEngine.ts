@@ -1,4 +1,5 @@
 import { LaidV2Log } from "./LaidV2Log";
+import { ENERGY_CAPACITY_MULTIPLIER } from "./AdaptiveNutritionEngine";
 import { AnalyticsFacts } from "./AnalyticsFacts";
 import { ExecutionIdentity } from "./ExecutionIdentity";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
@@ -100,7 +101,6 @@ const MODERATE_AXIAL_IDS = new Set([
   "db-row",
   "row-db",
   "barbell-hip-thrust",
-  "t-bar-row",
   "landmine-row",
   "meadows-row",
 ]);
@@ -132,20 +132,14 @@ const LOW_AXIAL_IDS = new Set([
 
 const HIGH_AXIAL_FAMILIES = new Set(["squat", "hip-hinge", "spinal-extension"]);
 
-const ENERGY_CAPACITY_MULTIPLIER: Record<EnergyStatus, number> = {
-  deficit: 0.8,
-  maintenance: 0.9,
-  optimal_surplus: 1.1,
-  high_surplus: 1.15,
-  unknown: 1.0,
-};
-
 const ALPHA_AXIAL = 2 / (4 + 1); // 0.40 (τ = 4 days)
 const ALPHA_LOCAL = 2 / (10 + 1); // ~0.1818 (τ = 10 days)
 const BASE_CAP_AXIAL = 28.0;
 const BASE_CAP_LOCAL = 26.0;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+/** V2 sets carry RIR provenance; non-V2 sets retain raw numeric RIR. */
+const effectiveRir = (s: SetEntry): number | null => LaidV2Log.effectiveRir(s);
 
 export interface DeloadConfig {
   mode: DeloadMode;
@@ -233,7 +227,7 @@ export class DeloadEngine {
         for (const s of e.sets) {
           if (s.done && !s.warmup) {
             totalWorkingSets++;
-            if (s.rir === 0) {
+            if (effectiveRir(s) === 0) {
               failureSets++;
             }
           }
@@ -258,8 +252,9 @@ export class DeloadEngine {
           const def = exerciseForEntry(e);
           for (const s of e.sets) {
             if (!s.done || s.warmup) continue;
-            if (s.rir !== null && Number.isFinite(s.rir)) {
-              rirSum += s.rir;
+            const rir = effectiveRir(s);
+            if (rir !== null && Number.isFinite(rir)) {
+              rirSum += rir;
               rirCount++;
             }
             if (def?.recording.e1rmEligible && s.weight > 0 && s.reps >= 1 && s.reps <= 10) {
@@ -511,10 +506,11 @@ export class DeloadEngine {
         const localScale = mExAxial > 0.2 ? 1.0 : 0.6;
         for (const s of e.sets) {
           if (!s.done || s.warmup) continue;
+          const rir = effectiveRir(s);
           const mRir =
-            s.rir === 0
+            rir === 0
               ? 1.35
-              : s.rir !== null && Number.isFinite(s.rir) && s.rir <= 2
+              : rir !== null && Number.isFinite(rir) && rir <= 2
                 ? 1.0
                 : 0.7;
           const mRepsAxial = isDuration ? 0.75 : s.reps <= 5 ? 1.25 : s.reps <= 10 ? 1.0 : 0.75;
@@ -590,7 +586,7 @@ export class DeloadEngine {
             const est = OneRepMaxFormulas.estimateV2({
               weight: s.weight,
               reps: s.reps,
-              rir: s.laidV2 ? LaidV2Log.actualRir(s) : s.rir,
+              rir: effectiveRir(s),
               loadMode: def.recording.loadMode,
               implementCount: def.recording.implementCount,
               currentBodyweightKg: e.bodyMassKg,
@@ -643,7 +639,8 @@ export class DeloadEngine {
           const spec = exerciseForEntry(e)?.recording;
           if (!spec || spec.type === "duration" || spec.loadMode === "legacy_unspecified") continue;
           for (const s of e.sets) {
-            if (s.rir === null) continue;
+            const rir = effectiveRir(s);
+            if (rir === null) continue;
             // On assisted machines the stack is assistance, not resistance. Only compare
             // the resulting nominal workload when the recorded mass and assistance are known.
             let weight = s.weight;
@@ -658,7 +655,7 @@ export class DeloadEngine {
             if (weight <= 0) continue;
             const key = ExecutionIdentity.key(e, s);
             const cur = byExecution.get(key) ?? { exerciseId: e.exerciseId, rirSum: 0, weightSum: 0, repSum: 0, count: 0 };
-            cur.rirSum += s.rir;
+            cur.rirSum += rir;
             cur.weightSum += weight;
             cur.repSum += s.reps;
             cur.count++;

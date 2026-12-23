@@ -189,6 +189,7 @@ export function inferEnergyAndBodyweight(
             savedNutrition.goalMode,
             today,
             savedNutrition.creatineStartDate,
+            savedNutrition.creatineStopDate,
           );
           const bridged = engine.energyBridge.deriveEnergyStatus(
             tdee,
@@ -287,9 +288,6 @@ export class SmartCoach {
         for (const lift of p.painFlags) {
           painNameSet.add(LaidDupPlan.liftLabel(lift, p.substitutions, p.version));
           painExerciseIds.add(LaidDupPlan.liftExerciseId(lift, p.substitutions, p.version));
-          if (p.version === "v3" && lift === "deadlift") {
-            painExerciseIds.add(p.substitutions?.rdl || "rdl");
-          }
         }
       }
     }
@@ -888,7 +886,7 @@ export class SmartCoach {
           for (const s of e.sets) {
             if (!LaidV2Log.working(e, s)) continue;
             repsList.push(s.reps);
-            const actualRir = s.laidV2 ? LaidV2Log.actualRir(s) : s.rir;
+            const actualRir = LaidV2Log.effectiveRir(s);
             if (actualRir !== null) {
               rirSum += actualRir;
               rirN++;

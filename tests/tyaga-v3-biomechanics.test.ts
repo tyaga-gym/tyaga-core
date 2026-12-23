@@ -14,6 +14,7 @@ import {
   HypertrophyAuditEngine,
   type WeeklyExerciseVolume,
 } from "../src/domain/HypertrophyAuditEngine";
+import type { Routine } from "../src/lib/types";
 
 const NOW = 1_795_700_000_000; // 2026-11-27
 const DAY_MS = 86_400_000;
@@ -172,7 +173,21 @@ test("TC8: Strict JointGuard -> HypertrophyAudit safety filter never recommends 
   ];
 
   const report = audit.auditWeek(week, true, logs, NOW, STANDARD_GYM_INVENTORY_ADAPTER);
-  assert.equal(report.jointSafetyScore, 30);
+  assert.equal(report.jointSafetyScore, 32.7);
+  // Larger volume share of an unsafe exercise increases joint penalty proportionally
+  const lowVolPain = audit.auditWeek(
+    [{ exerciseId: "curl-bar", sets: 3 }, { exerciseId: "squat", sets: 12 }, { exerciseId: "leg-extension", sets: 35 }],
+    false,
+    [{ zone: "elbow", severity: 3, timestamp: NOW - DAY_MS }],
+    NOW,
+  );
+  const highVolPain = audit.auditWeek(
+    [{ exerciseId: "curl-bar", sets: 12 }, { exerciseId: "squat", sets: 12 }, { exerciseId: "leg-extension", sets: 26 }],
+    false,
+    [{ zone: "elbow", severity: 3, timestamp: NOW - DAY_MS }],
+    NOW,
+  );
+  assert.ok(highVolPain.jointSafetyScore < lowVolPain.jointSafetyScore);
   // Every single recommended exercise must be strictly JointGuard-safe (allow or modify_load_tempo)
   for (const rec of report.recommendations) {
     const check = guard.evaluateExerciseSafety(rec.addExerciseId, logs, true, NOW);
@@ -243,4 +258,94 @@ test("TC10: Calibration B — Naive basic routine scores 66.9 with 9 blind spots
   assert.equal(report.recommendations[0].addExerciseId, "calf-legpress");
   assert.equal(report.recommendations[1].addExerciseId, "lateral-cable-single");
   assert.equal(report.recommendations[2].addExerciseId, "rear-delt-fly");
+});
+
+test("HypertrophyAudit: >70% lengthened stretch stimulus scores 100 without penalty, and deficit enables improve_sfr", () => {
+  const pplHeavyStretch: WeeklyExerciseVolume[] = [
+    { exerciseId: "squat", sets: 4 },
+    { exerciseId: "rdl", sets: 4 },
+    { exerciseId: "legcurl-seated", sets: 4 },
+    { exerciseId: "incline-db", sets: 4 },
+    { exerciseId: "row-chest-supported", sets: 4 },
+    { exerciseId: "extension-overhead-cable", sets: 4 },
+    { exerciseId: "calf-legpress", sets: 4 },
+  ];
+  const stretchReport = audit.auditWeek(pplHeavyStretch, false, [], NOW);
+  assert.ok(stretchReport.stretchStimulusShare > 70, `Expected >70% stretch share, got ${stretchReport.stretchStimulusShare}`);
+  assert.equal(stretchReport.stretchMetricScore, 100);
+
+  const deficitLowSfr: WeeklyExerciseVolume[] = [
+    { exerciseId: "squat", sets: 6 },
+    { exerciseId: "leg-extension", sets: 4 },
+    { exerciseId: "deadlift-bar", sets: 8 },
+    { exerciseId: "row-bent-bar", sets: 8 },
+    { exerciseId: "push-press", sets: 6 },
+    { exerciseId: "barbell-hip-thrust", sets: 4 },
+    { exerciseId: "bench", sets: 6 },
+    { exerciseId: "incline-bar", sets: 4 },
+    { exerciseId: "pullup-weighted", sets: 4 },
+    { exerciseId: "lateral-cable-single", sets: 6 },
+    { exerciseId: "rear-delt-fly", sets: 4 },
+    { exerciseId: "curl-bar", sets: 4 },
+    { exerciseId: "hammer-seated", sets: 3 },
+    { exerciseId: "extension-overhead-cable", sets: 4 },
+    { exerciseId: "extension-v-pushdown", sets: 4 },
+    { exerciseId: "legcurl-seated", sets: 4 },
+    { exerciseId: "calf-legpress", sets: 4 },
+  ];
+  const defReport = audit.auditWeek(deficitLowSfr, false, [], NOW, STANDARD_GYM_INVENTORY_ADAPTER, undefined, {
+    energyStatus: "deficit",
+  });
+  assert.ok(defReport.recommendations.some((r) => r.type === "improve_sfr"));
+});
+
+test("HypertrophyAudit: planned routines forward deficit energy status to SFR recommendations", () => {
+  const exerciseSets: WeeklyExerciseVolume[] = [
+    { exerciseId: "squat", sets: 6 },
+    { exerciseId: "leg-extension", sets: 4 },
+    { exerciseId: "deadlift-bar", sets: 8 },
+    { exerciseId: "row-bent-bar", sets: 8 },
+    { exerciseId: "push-press", sets: 6 },
+    { exerciseId: "barbell-hip-thrust", sets: 4 },
+    { exerciseId: "bench", sets: 6 },
+    { exerciseId: "incline-bar", sets: 4 },
+    { exerciseId: "pullup-weighted", sets: 4 },
+    { exerciseId: "lateral-cable-single", sets: 6 },
+    { exerciseId: "rear-delt-fly", sets: 4 },
+    { exerciseId: "curl-bar", sets: 4 },
+    { exerciseId: "hammer-seated", sets: 3 },
+    { exerciseId: "extension-overhead-cable", sets: 4 },
+    { exerciseId: "extension-v-pushdown", sets: 4 },
+    { exerciseId: "legcurl-seated", sets: 4 },
+    { exerciseId: "calf-legpress", sets: 4 },
+  ];
+  const plan: Routine = {
+    id: "deficit-plan",
+    name: "Deficit plan",
+    notes: "",
+    days: [1],
+    exercises: exerciseSets.map(({ exerciseId, sets }) => ({
+      exerciseId,
+      sets: Array.from({ length: sets }, (_, index) => ({
+        id: `${exerciseId}-${index}`,
+        weight: 0,
+        reps: 8,
+        rir: null,
+        warmup: false,
+        done: false,
+      })),
+    })),
+    restSeconds: 120,
+    progression: "double",
+    repMin: 6,
+    repMax: 12,
+    incrementKg: 2.5,
+    revision: 1,
+  };
+
+  const baseline = audit.auditRoutines([plan]);
+  const deficit = audit.auditRoutines([plan], { energyStatus: "deficit" });
+
+  assert.equal(baseline.recommendations.some((r) => r.type === "improve_sfr"), false);
+  assert.equal(deficit.recommendations.some((r) => r.type === "improve_sfr"), true);
 });

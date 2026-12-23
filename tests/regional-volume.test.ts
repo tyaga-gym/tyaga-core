@@ -87,3 +87,80 @@ test("regional audit: personal-only days and invalid counts never yield a fabric
   assert.equal(report.unmapped[0].sets, 3);
   assert.deepEqual(report.recommendations, []);
 });
+
+test("regional audit: auditWorkouts halves L/R unilateral sets, down-weights junk RIR / shortened ROM, and suppresses blind-spot nudges on readiness weeks", () => {
+  const w = makeWorkout(["bulgarian-split-squat", "leg-extension"], [], "UTC");
+  w.date = "2026-11-08";
+  const [uni, iso] = w.exercises;
+  const base = { ...uni.sets[0], done: true, warmup: false, weight: 20, reps: 10, rir: 2 };
+  uni.sets = [
+    { ...base, id: "l1", performedSides: "left" },
+    { ...base, id: "r1", performedSides: "right" },
+    { ...base, id: "l2", performedSides: "left" },
+    { ...base, id: "r2", performedSides: "right" },
+    { ...base, id: "l3", performedSides: "left" },
+    { ...base, id: "r3", performedSides: "right" },
+  ];
+  iso.sets = [
+    { ...base, id: "j1", rir: 5 }, // 0.35
+    { ...base, id: "s1", execution: { rom: "shortened_partial" } }, // 0.65
+  ];
+  const rep = audit.auditWorkouts([w], { today: "2026-11-10", timeZone: "UTC", now: new Date("2026-11-10T12:00Z") });
+  assert.equal(rep.totalSets, 4);
+
+  // Suppressed readiness session suppresses fill_blind_spot nudges
+  const suppressedW = makeWorkout(["squat"], [], "UTC");
+  suppressedW.date = "2026-11-08";
+  suppressedW.exercises[0].sets = [
+    { ...base, id: "sup-1", laidV2: { suppressed: true, rirSource: "explicit" } },
+    { ...base, id: "sup-2", laidV2: { suppressed: true, rirSource: "explicit" } },
+  ];
+  const supRep = audit.auditWorkouts([suppressedW], {
+    today: "2026-11-10",
+    timeZone: "UTC",
+    now: new Date("2026-11-10T12:00Z"),
+  });
+  assert.equal(supRep.recommendations.some((r) => r.type === "fill_blind_spot"), false);
+});
+
+test("regional audit: auditRoutines applies the same L/R unilateral and shortened_partial ROM weights as auditWorkouts", () => {
+  const w = makeWorkout(["bulgarian-split-squat", "leg-extension"], [], "UTC");
+  w.date = "2026-11-09";
+  const [uni, iso] = w.exercises;
+  const base = { ...uni.sets[0], done: false, warmup: false, weight: 20, reps: 10, rir: null };
+  uni.sets = [
+    { ...base, id: "r-l1", performedSides: "left" },
+    { ...base, id: "r-r1", performedSides: "right" },
+    { ...base, id: "r-l2", performedSides: "left" },
+    { ...base, id: "r-r2", performedSides: "right" },
+  ];
+  iso.sets = [
+    { ...base, id: "r-s1", execution: { rom: "shortened_partial" } }, // 0.65
+    { ...base, id: "r-f1" }, // 1.0
+  ];
+  const routine = {
+    id: "r-parity",
+    name: "Parity Test",
+    notes: "",
+    days: [1],
+    exercises: [uni, iso],
+    restSeconds: 90,
+    progression: "double" as const,
+    repMin: 8,
+    repMax: 12,
+    incrementKg: 2.5,
+    revision: 1,
+  };
+  const planned = audit.auditRoutines([routine], { weekFrom: "2026-11-09" });
+  const doneExercises = routine.exercises.map((ex) => ({
+    ...ex,
+    sets: ex.sets.map((s) => ({ ...s, done: true })),
+  }));
+  const actual = audit.auditWorkouts([{ ...w, exercises: doneExercises }], {
+    today: "2026-11-10",
+    timeZone: "UTC",
+    now: new Date("2026-11-10T12:00Z"),
+  });
+  assert.equal(planned.totalSets, actual.totalSets);
+  assert.equal(planned.totalSets, 3.7);
+});

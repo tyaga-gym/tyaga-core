@@ -304,6 +304,55 @@ test("bodyweight validates decimal input, dates, finite values and updates notes
   assert.equal(t.getWeeklyRate().label, "Мало данных");
 });
 
+test("BodyweightTracker prefers the bound cloud cache over a stale unbound sync cache", () => {
+  const current = [
+    { ...realEntries[0], id: "bound-current", weightKg: 78.4 },
+  ];
+  const stale = [
+    { ...realEntries[0], id: "unbound-stale", weightKg: 82.1 },
+  ];
+  const { storage } = memoryStorage({
+    "tyaga-bodyweight-bound:user-123": "cloud-1",
+    "tyaga-bodyweight-sync:user-123": JSON.stringify({ entries: stale, goal: emptyGoal }),
+    "tyaga-bodyweight-sync:user-123:cloud:cloud-1": JSON.stringify({ entries: current, goal: emptyGoal }),
+  });
+
+  const tracker = BodyweightTracker.fromSyncedCache("user-123", "Europe/Saratov", storage);
+
+  assert.deepEqual(tracker.getEntries(), current);
+});
+
+test("BodyweightTracker continues to an offline cache when an earlier sync candidate is malformed", () => {
+  const current = [
+    { ...realEntries[0], id: "offline-current", weightKg: 78.4 },
+  ];
+  const { storage } = memoryStorage({
+    "tyaga-bodyweight-sync:user-123": "not json",
+    "tyaga-bodyweight-sync:user-123:cloud:offline": JSON.stringify({ entries: current, goal: emptyGoal }),
+  });
+
+  const tracker = BodyweightTracker.fromSyncedCache("user-123", "Europe/Saratov", storage);
+
+  assert.deepEqual(tracker.getEntries(), current);
+});
+
+test("BodyweightTracker does not fall back to unbound data when a cloud binding has no snapshot", () => {
+  const stale = [
+    { ...realEntries[0], id: "stale-unbound", weightKg: 82.1 },
+  ];
+  const { storage } = memoryStorage({
+    "tyaga-bodyweight-bound:user-123": "cloud-current",
+    "tyaga-bodyweight-sync:user-123": JSON.stringify({ entries: stale, goal: emptyGoal }),
+    "tyaga-bodyweight-sync:user-123:cloud:offline": JSON.stringify({ entries: stale, goal: emptyGoal }),
+    [entriesKey]: JSON.stringify(stale),
+  });
+
+  const tracker = BodyweightTracker.fromSyncedCache("user-123", "Europe/Saratov", storage);
+
+  assert.deepEqual(tracker.getEntries(), []);
+  assert.deepEqual(tracker.getGoal(), emptyGoal);
+});
+
 test("EMA accounts for calendar gaps and remote goals do not create weights", () => {
   memoryStorage();
   const t = new BodyweightTracker("user-123");

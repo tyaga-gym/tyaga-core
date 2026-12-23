@@ -103,6 +103,7 @@ export type SetEntry = {
   performedSides?: "both" | "left" | "right";
   execution?: ExecutionProfile;
   laidV2?: V2SetLog;
+  droppedBy?: "stop_set";
 };
 export type WorkoutExercise = {
   exerciseId: string;
@@ -183,8 +184,8 @@ export type V2TmAnchor = { mode: "estimated" | "tested" | "manual"; kg: number }
  */
 export type RoutinePeriodization = {
   kind: "laid-dup";
-  /** Версия шаблона: `v1` (оригинал Лейда), `v2` («Умный DUP v2») или `v3` («DUP v3 · Hypertrophy Max»). */
-  version?: "v1" | "v2" | "v3";
+  /** Версия шаблона: `v1` (оригинал Лейда) или `v2` («Умный DUP v2»). */
+  version?: "v1" | "v2";
   /** Общий для шести программ цикла: по нему находятся остальные дни и обновляются максимумы. */
   cycleId: string;
   day: LaidDay;

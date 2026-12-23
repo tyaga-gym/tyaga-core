@@ -193,6 +193,100 @@ test("8. intra_session_severe_drop: 100x3 @ RIR 0 vs target 100x5 @ RIR 2 (E_dev
   assert.equal(adj.dropLastSet, true);
 });
 
+test("IntraSessionAutoregulator: scales assisted_bodyweight net load, infers failure on rep miss with null RIR, avoids fatigued double penalty, and scales high-rep thresholds", () => {
+  // C4: preSessionAdjustment scales net load (BW - assist) instead of dividing assistance
+  const zeroAssist = IntraSessionAutoregulator.preSessionAdjustment({
+    status: "worse",
+    isCompoundAxial: false,
+    plannedWeight: 0,
+    plannedSetsCount: 3,
+    loadMode: "assisted_bodyweight",
+    bodyMassKg: 80,
+  });
+  assert.equal(zeroAssist.adjustedWeight, 5); // 80 * 0.025 = 2 -> ceil to 5 kg step (never 0!)
+
+  const heavyAssist = IntraSessionAutoregulator.preSessionAdjustment({
+    status: "hard",
+    isCompoundAxial: false,
+    plannedWeight: 60,
+    plannedSetsCount: 3,
+    loadMode: "assisted_bodyweight",
+    bodyMassKg: 100, // 40kg net -> -5% = 38kg net -> 62 -> ceil 65 (not 66.7->70)
+  });
+  assert.equal(heavyAssist.adjustedWeight, 65);
+
+  // C2: actualRIR=null with rep drop (3 vs 5 @ target RIR 2) infers RIR <= 0.5 -> severe_drop + Stop-Set
+  const missedWithNullRir = IntraSessionAutoregulator.evaluate({
+    exerciseId: "squat",
+    isCompoundAxial: true,
+    loadMode: "total_external",
+    plannedWeight: 100,
+    targetReps: 5,
+    targetRIR: 2,
+    actualReps: 3,
+    actualRIR: null,
+    remainingSetsCount: 3,
+  });
+  assert.equal(missedWithNullRir.status, "severe_drop");
+  assert.equal(missedWithNullRir.dropLastSet, true);
+
+  // C5: fatigued (-2.0) lowers weight (-5%) without simultaneously cutting repCap
+  const fatiguedNoDoublePenalty = IntraSessionAutoregulator.evaluate({
+    exerciseId: "bench",
+    isCompoundAxial: true,
+    loadMode: "total_external",
+    plannedWeight: 100,
+    targetReps: 5,
+    targetRIR: 2,
+    actualReps: 5,
+    actualRIR: 0,
+    remainingSetsCount: 2,
+  });
+  assert.equal(fatiguedNoDoublePenalty.status, "fatigued");
+  assert.equal(fatiguedNoDoublePenalty.adjustedWeight, 95);
+  assert.equal(fatiguedNoDoublePenalty.repCap, null);
+
+  // C5: (+1.5 .. +2.5) deadzone stays silent cleanly and +20 rep threshold scales by sqrt(20/10)
+  const midHigh = IntraSessionAutoregulator.evaluate({
+    exerciseId: "bench",
+    isCompoundAxial: true,
+    loadMode: "total_external",
+    plannedWeight: 100,
+    targetReps: 8,
+    targetRIR: 2,
+    actualReps: 10,
+    actualRIR: 2,
+    remainingSetsCount: 2,
+  });
+  assert.equal(midHigh.status, "deadzone");
+  assert.equal(midHigh.shouldNotify, false);
+
+  const highRep = IntraSessionAutoregulator.evaluate({
+    exerciseId: "lateral-cable-single",
+    isCompoundAxial: false,
+    loadMode: "machine_stack",
+    plannedWeight: 15,
+    targetReps: 20,
+    targetRIR: 2,
+    actualReps: 19,
+    actualRIR: 1.5, // E_dev = -1.5, within scaled deadzone [-1.414 .. +3.53) -> -1.5 still fatigued vs -1.3 deadzone
+    remainingSetsCount: 2,
+  });
+  const highRepDeadzone = IntraSessionAutoregulator.evaluate({
+    exerciseId: "lateral-cable-single",
+    isCompoundAxial: false,
+    loadMode: "machine_stack",
+    plannedWeight: 15,
+    targetReps: 20,
+    targetRIR: 2,
+    actualReps: 19,
+    actualRIR: 1.8, // E_dev = -1.2: deadzone at 20 reps (> -1.414), whereas at 8 reps -1.2 is fatigued
+    remainingSetsCount: 2,
+  });
+  assert.equal(highRep.status, "fatigued");
+  assert.equal(highRepDeadzone.status, "deadzone");
+});
+
 // Helper to build a realistic 30-day David Laid DUP v2 workout stream (~220 sets/30d, 3-on / 1-off)
 function buildDupV2History(today: string, opts?: { fatigueLast7d?: boolean }): Workout[] {
   const workouts: Workout[] = [];
@@ -326,6 +420,94 @@ test("10. deload_trigger_hidden_fatigue: same DUP v2 volume with e1RM drop and n
   assert.equal(evalV2.recommendedMode, "volume_deload");
   assert.ok(evalV2.triggeredSignals.includes("S1_e1rm_drop"));
   assert.ok(evalV2.triggeredSignals.includes("S2_rir_drift"));
+});
+
+test("DUP v2 ignores unmarked numeric RIR when evaluating recovery drift", () => {
+  const today = "2026-11-26";
+  const recentStart = addCalendarDays(today, -6);
+  const workouts = buildDupV2History(today);
+  for (const workout of workouts) {
+    for (const entry of workout.exercises) {
+      for (const set of entry.sets) {
+        set.laidV2 = workout.date >= recentStart ? {} : { rirSource: "explicit" };
+        if (workout.date >= recentStart) set.rir = 0;
+      }
+    }
+  }
+  const assessment = DeloadEngine.evaluateV2(workouts, {
+    today,
+    now: new Date(`${today}T12:00:00Z`),
+    timeZone: "UTC",
+    isLongLimbed: true,
+    energyStatus: "optimal_surplus",
+  });
+  assert.ok(!assessment.triggeredSignals.includes("S2_rir_drift"));
+
+  const fatigueSummary = DeloadEngine.assessFatigue(workouts, new Date(`${today}T12:00:00Z`), "UTC");
+  assert.equal(fatigueSummary.rirDrift, 0);
+  assert.equal(fatigueSummary.recentFailureSetsCount, 0);
+});
+
+test("DUP v2 EWMA ignores numeric RIR without explicit provenance", () => {
+  const today = "2026-11-26";
+  const assess = (rir: number | null, explicitRir: boolean) => {
+    const workouts = buildDupV2History(today);
+    for (const workout of workouts) {
+      for (const entry of workout.exercises) {
+        for (const set of entry.sets) {
+          set.laidV2 = explicitRir ? { rirSource: "explicit" } : {};
+          set.rir = rir;
+        }
+      }
+    }
+    return DeloadEngine.evaluateV2(workouts, {
+      today,
+      now: new Date(`${today}T12:00:00Z`),
+      timeZone: "UTC",
+      isLongLimbed: true,
+      energyStatus: "optimal_surplus",
+    });
+  };
+
+  const unmarkedRir = assess(0, false);
+  const missingRir = assess(null, false);
+  assert.equal(
+    unmarkedRir.triggeredSignals.includes("S3_ewma_overload"),
+    missingRir.triggeredSignals.includes("S3_ewma_overload"),
+  );
+  assert.equal(unmarkedRir.ewmaAxial, missingRir.ewmaAxial);
+  assert.equal(unmarkedRir.ewmaLocal, missingRir.ewmaLocal);
+
+  const explicitRir = assess(0, true);
+  assert.ok(explicitRir.ewmaAxial > missingRir.ewmaAxial);
+  assert.ok(explicitRir.ewmaLocal > missingRir.ewmaLocal);
+});
+
+test("DUP v2 muscle readiness ignores numeric RIR without explicit provenance", () => {
+  const today = "2026-11-26";
+  const yesterday = "2026-11-25";
+  const now = new Date(`${today}T12:00:00Z`);
+  const readinessFor = (rir: number | null, explicitRir: boolean) => {
+    const workout = makeDoneSession(
+      "rdl-v2",
+      yesterday,
+      [{ exerciseId: "rdl", sets: Array.from({ length: 6 }, () => ({ weight: 100, reps: 8, rir })) }],
+      `${yesterday}T12:00:00Z`,
+    );
+    for (const set of workout.exercises[0].sets) {
+      set.laidV2 = explicitRir ? { rirSource: "explicit" } : {};
+    }
+    return MuscleReadiness.fromWorkoutsV2([workout], today, "UTC", now).find((x) => x.id === "hamstrings")!;
+  };
+
+  const unmarkedRir = readinessFor(0, false);
+  const missingRir = readinessFor(null, false);
+  assert.equal(unmarkedRir.fatigueLoad, missingRir.fatigueLoad);
+  assert.equal(unmarkedRir.readinessPct, missingRir.readinessPct);
+
+  const explicitRir = readinessFor(0, true);
+  assert.ok(explicitRir.fatigueLoad > missingRir.fatigueLoad);
+  assert.ok(explicitRir.readinessPct < missingRir.readinessPct);
 });
 
 // 11. readiness_multi_day_eccentric

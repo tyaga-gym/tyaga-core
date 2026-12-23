@@ -26,18 +26,18 @@ export class WorkoutFlow {
   constructor(exercises: readonly WorkoutExercise[]) {
     this.groups = exercises.map((entry, exerciseIndex) => {
       const warmupTotal = entry.sets.filter((set) => set.warmup).length;
-      const workingTotal = entry.sets.length - warmupTotal;
+      const workingTotal = entry.sets.filter((set) => !set.warmup && !set.droppedBy).length;
       let warmupNumber = 0;
       let workingNumber = 0;
       let workingDone = 0;
       const positions = entry.sets.map((set, setIndex) => {
-        if (!set.warmup && set.done) workingDone++;
+        if (!set.warmup && !set.droppedBy && set.done) workingDone++;
         return {
           entry,
           set,
           exerciseIndex,
           setIndex,
-          number: set.warmup ? ++warmupNumber : ++workingNumber,
+          number: set.warmup ? ++warmupNumber : set.droppedBy ? workingNumber : ++workingNumber,
           count: set.warmup ? warmupTotal : workingTotal,
         };
       });
@@ -50,7 +50,7 @@ export class WorkoutFlow {
 
   current(selected: string | null): WorkoutSetPosition | undefined {
     const explicit = this.positions.find(({ set }) => set.id === selected);
-    return explicit ?? this.positions.find(({ set }) => !set.done) ?? this.positions.at(-1);
+    return explicit ?? this.positions.find(({ set }) => !set.done && !set.droppedBy) ?? this.positions.at(-1);
   }
 
   after(setId: string): { position: WorkoutSetPosition; wrapped: boolean; shortTransition?: true } | undefined {
@@ -63,7 +63,7 @@ export class WorkoutFlow {
       const from = members.findIndex(({ entry }) => entry === current.entry);
       for (let offset = 1; offset < members.length; offset++) {
         const to = (from + offset) % members.length;
-        const partner = members[to].positions.find(({ set }) => !set.done && !set.warmup);
+        const partner = members[to].positions.find(({ set }) => !set.done && !set.warmup && !set.droppedBy);
         if (partner) {
           // Returning to the first available member starts a new round, not a skipped row.
           return to > from ? { position: partner, wrapped: false, shortTransition: true } : { position: partner, wrapped: false };
@@ -73,13 +73,13 @@ export class WorkoutFlow {
     for (let offset = 1; offset < this.positions.length; offset++) {
       const index = (start + offset) % this.positions.length;
       const position = this.positions[index];
-      if (!position.set.done) return { position, wrapped: index < start };
+      if (!position.set.done && !position.set.droppedBy) return { position, wrapped: index < start };
     }
     return undefined;
   }
 
   forExercise(exerciseIndex: number): WorkoutSetPosition | undefined {
     const group = this.groups[exerciseIndex];
-    return group?.positions.find(({ set }) => !set.done) ?? group?.positions[0];
+    return group?.positions.find(({ set }) => !set.done && !set.droppedBy) ?? group?.positions[0];
   }
 }

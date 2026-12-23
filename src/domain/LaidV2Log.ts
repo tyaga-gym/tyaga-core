@@ -34,8 +34,13 @@ export class LaidV2Log {
     return set.laidV2?.plan?.effective ?? set.laidV2?.plan?.target;
   }
 
-  static actualRir(set: SetEntry): number | null {
+  static actualRir(set: Pick<SetEntry, "rir" | "laidV2">): number | null {
     return set.laidV2?.rirSource === "explicit" && numberIn(set.rir, 0, 10) ? set.rir : null;
+  }
+
+  /** Observed RIR respecting v2 provenance (explicit-only on laidV2 sets, raw numeric RIR otherwise). */
+  static effectiveRir(set: Pick<SetEntry, "rir" | "laidV2">): number | null {
+    return set.laidV2 ? this.actualRir(set) : set.rir;
   }
 
   static working(entry: WorkoutExercise, set: SetEntry): boolean {
@@ -114,7 +119,7 @@ export class LaidV2Log {
     const currentMuscles = new Set(exerciseForEntry(entry)?.primary ?? []);
     const overlaps = (e: WorkoutExercise) => {
       const ex = exerciseForEntry(e);
-      return !ex || !currentMuscles.size || [...ex.primary, ...ex.secondary].some((m) => currentMuscles.has(m));
+      return !ex || !currentMuscles.size || ex.primary.some((m) => currentMuscles.has(m));
     };
     const interveningWork = baseline !== undefined && prior.some((p) => p.end > baseline && !p.set.warmup &&
       this.context(p.entry, p.set) !== key && overlaps(p.entry));
@@ -144,7 +149,7 @@ export class LaidV2Log {
     const r = value.rest;
     let rest: V2Rest | undefined;
     if (record(r) && r.source === "manual" && enumValue(r.category, ["short", "normal", "long"])) rest = { source: "manual", category: r.category };
-    if (record(r) && r.source === "measured" && startedAt !== undefined) {
+    if (record(r) && r.source === "measured") {
       const { sameSeconds, globalSeconds, warmupSeconds } = r;
       rest = { source: "measured", ...(intIn(sameSeconds, 0, MAX_REST) ? { sameSeconds } : {}), ...(intIn(globalSeconds, 0, MAX_REST) ? { globalSeconds } : {}), ...(intIn(warmupSeconds, 0, MAX_REST) ? { warmupSeconds } : {}), ...(r.interveningWork === true ? { interveningWork: true } : {}) };
     }

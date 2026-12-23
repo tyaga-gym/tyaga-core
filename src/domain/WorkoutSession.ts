@@ -25,7 +25,7 @@ export class WorkoutSession {
     const performed = this.workout.exercises.filter((e) => e.sets.some((s) => s.done));
     // Неотмеченные подходы без введённых повторов (пустые строки) в журнал не уходят: сервер требует повторы ≥ 1.
     const exercises = performed.map((e) => {
-      const kept = e.sets.filter((s) => s.done || s.reps >= 1);
+      const kept = e.sets.filter((s) => s.done || s.reps >= 1 || s.droppedBy === "stop_set");
       const trimmed = kept.length === e.sets.length ? e : { ...e, sets: kept };
       return normalizeWorkoutEntry(trimmed);
     });
@@ -53,7 +53,7 @@ export class WorkoutSession {
       name: `${this.workout.name} (копия)`.slice(0, 120),
       exercises: this.workout.exercises.map((e) => ({
         ...e,
-        sets: e.sets.map(({ laidV2: _laidV2, ...s }) => ({ ...s, id: crypto.randomUUID() })),
+        sets: e.sets.map(({ laidV2: _laidV2, droppedBy: _droppedBy, ...s }) => ({ ...s, id: crypto.randomUUID() })),
       })),
     };
   }

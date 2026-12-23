@@ -451,6 +451,7 @@ export const nutritionProfiles = sqliteTable("nutrition_profiles", {
     .default("maintenance"),
   phaseStartedDate: text("phase_started_date").notNull(),
   creatineStartDate: text("creatine_start_date"),
+  creatineStopDate: text("creatine_stop_date"),
   carbCyclingEnabled: integer("carb_cycling_enabled").notNull().default(1),
   currentTargetKcal: real("current_target_kcal"),
   lastEnergyStatus: text("last_energy_status", {
@@ -478,6 +479,7 @@ export const dailyNutritionLogs = sqliteTable(
       .notNull()
       .default("push"),
     partialLog: integer("partial_log").notNull().default(0),
+    dayClosed: integer("day_closed").notNull().default(0),
     notes: text("notes"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),

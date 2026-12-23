@@ -1,5 +1,8 @@
 import { TrainingCalendar } from "./TrainingCalendar";
 import { AnalyticsFacts } from "./AnalyticsFacts";
+import { ExecutionIdentity } from "./ExecutionIdentity";
+import { LaidV2Log } from "./LaidV2Log";
+import type { EnergyStatus } from "./DeloadEngine";
 import {
   ALL_BIOMECH_PROFILES_V3,
   AUDITED_REGIONS,
@@ -17,7 +20,7 @@ import {
   type JointPainLog,
 } from "./JointGuardEngine";
 import { addCalendarDays, browserTimeZone, localDate } from "../lib/calendar";
-import type { Routine, Workout } from "../lib/types";
+import type { Routine, SetEntry, Workout, WorkoutExercise } from "../lib/types";
 
 import { regionalVolume, volumeEntry, type RegionVolume, type WeeklyExerciseVolume } from "./RegionalVolume";
 export type { WeeklyExerciseVolume } from "./RegionalVolume";
@@ -80,12 +83,17 @@ export class HypertrophyAuditEngine {
     nowMs: number,
     inventory: GymInventoryAdapter = STANDARD_GYM_INVENTORY_ADAPTER,
     weakLinks?: WeakLinkContext,
+    auditOptions?: { energyStatus?: EnergyStatus; suppressBlindSpots?: boolean },
   ): HypertrophyAuditReport {
     const { volumes, setsByExercise, unmapped, variantIds } = regionalVolume(weeklySets);
     const regionFractionalSets = {} as Record<HypertrophyRegionId, number>;
     for (const { region, volume } of volumes) regionFractionalSets[region] = volume;
 
     let totalSets = 0;
+    for (const [exerciseId, sets] of setsByExercise) {
+      if (EXERCISE_PROFILES_V3[exerciseId]) totalSets += sets;
+    }
+
     let stretchWeightedSets = 0;
     let sfrWeightedSum = 0;
     let jointPenalty = 0;
@@ -96,7 +104,6 @@ export class HypertrophyAuditEngine {
       const profile = EXERCISE_PROFILES_V3[exerciseId];
       if (!profile) continue;
 
-      totalSets += sets;
       const sfr = longLevers ? profile.sfrLongLevers : profile.sfrBase;
       sfrWeightedSum += sets * sfr;
 
@@ -107,14 +114,16 @@ export class HypertrophyAuditEngine {
       }
 
       const safety = this.guard.evaluateExerciseSafety(exerciseId, painLogs, longLevers, nowMs);
+      const setShare = totalSets > 0 ? sets / totalSets : 0;
+      const shareScale = Math.min(1.5, Math.max(0.4, setShare / 0.1));
       if (safety.action === "block_swap_required") {
-        jointPenalty += 35;
+        jointPenalty += 35 * shareScale;
         unsafeItems.push({ exerciseId, severityRank: 2 });
       } else if (safety.action === "swap_recommended") {
-        jointPenalty += 15;
+        jointPenalty += 15 * shareScale;
         unsafeItems.push({ exerciseId, severityRank: 1 });
       } else if (safety.action === "modify_load_tempo") {
-        jointPenalty += 5;
+        jointPenalty += 5 * shareScale;
       }
     }
 
@@ -146,16 +155,14 @@ export class HypertrophyAuditEngine {
 
     const regionalCoverageScore = totalSets > 0 ? round1((100 / AUDITED_REGIONS.length) * coverageSum) : 0;
 
-    // 2. Доля стимула в растянутой позиции (45..70% = 100 б., вес 0.20)
+    // 2. Доля стимула в растянутой позиции (>=45% = 100 б., вес 0.20; без штрафа за >70%)
     const stretchStimulusShare = totalSets > 0 ? round1((100 * stretchWeightedSets) / totalSets) : 0;
     let stretchMetricScore = 0;
     if (totalSets > 0) {
-      if (stretchStimulusShare >= 45 && stretchStimulusShare <= 70) {
+      if (stretchStimulusShare >= 45) {
         stretchMetricScore = 100;
-      } else if (stretchStimulusShare < 45) {
-        stretchMetricScore = round1(Math.max(0, 100 - 2.5 * (45 - stretchStimulusShare)));
       } else {
-        stretchMetricScore = round1(Math.max(75, 100 - 1.2 * (stretchStimulusShare - 70)));
+        stretchMetricScore = round1(Math.max(0, 100 - 2.5 * (45 - stretchStimulusShare)));
       }
     }
 
@@ -201,8 +208,8 @@ export class HypertrophyAuditEngine {
       });
     }
 
-    // Приоритет 2: fill_blind_spot (строго через фильтр JointGuard)
-    for (const spot of blindSpots) {
+    // Приоритет 2: fill_blind_spot (строго через фильтр JointGuard; не навязывается на разгрузочной/щадящей неделе)
+    if (!auditOptions?.suppressBlindSpots) for (const spot of blindSpots) {
       if (recommendations.length >= 3) break;
       const candidate = this.pickBestSafeRegionCandidate(
         spot.region,
@@ -250,19 +257,31 @@ export class HypertrophyAuditEngine {
       }
     }
 
-    // Приоритет 3: improve_sfr (только при longLevers = true и среднем SFR < 6.8)
-    if (recommendations.length < 3 && longLevers && totalSets > 0 && averageSfr < 6.8) {
-      const lowSfrList = [...setsByExercise.keys()]
-        .filter((id) => !removedSet.has(id))
-        .map((id) => EXERCISE_PROFILES_V3[id])
-        .filter((p): p is ExerciseBiomechanicalProfile => Boolean(p && p.sfrLongLevers < 5.0))
-        .sort((a, b) => a.sfrLongLevers - b.sfrLongLevers || a.id.localeCompare(b.id));
+    // Приоритет 3: improve_sfr (для длиннорычажных или в дефиците при среднем SFR < 6.8,
+    // либо при высоком объёме >= 6 подходов в движении с низким SFR < 5.0)
+    const sfrOptActive = longLevers || auditOptions?.energyStatus === "deficit";
+    if (recommendations.length < 3 && sfrOptActive && totalSets > 0) {
+      const lowSfrList = [...setsByExercise.entries()]
+        .filter(([id]) => !removedSet.has(id))
+        .map(([id, sets]) => ({ prof: EXERCISE_PROFILES_V3[id], sets }))
+        .filter((x): x is { prof: ExerciseBiomechanicalProfile; sets: number } => {
+          if (!x.prof) return false;
+          const effSfr = longLevers ? x.prof.sfrLongLevers : x.prof.sfrBase;
+          return effSfr < 5.0 && (averageSfr < 6.8 || x.sets >= 6);
+        })
+        .map((x) => x.prof)
+        .sort((a, b) => {
+          const sa = longLevers ? a.sfrLongLevers : a.sfrBase;
+          const sb = longLevers ? b.sfrLongLevers : b.sfrBase;
+          return sa - sb || a.id.localeCompare(b.id);
+        });
 
       for (const low of lowSfrList) {
         if (recommendations.length >= 3) break;
+        const lowSfr = longLevers ? low.sfrLongLevers : low.sfrBase;
         const swaps = this.guard.recommendSwap(low.id, 0, painLogs, longLevers, nowMs, inventory, 5);
         const upgrade = swaps.find(
-          (s) => s.sfr - low.sfrLongLevers >= 1.5 && !addedSet.has(s.targetExerciseId),
+          (s) => s.sfr - lowSfr >= 1.5 && !addedSet.has(s.targetExerciseId),
         );
         if (!upgrade) continue;
         addedSet.add(upgrade.targetExerciseId);
@@ -272,7 +291,7 @@ export class HypertrophyAuditEngine {
           mode: "swap",
           removeExerciseId: low.id,
           addExerciseId: upgrade.targetExerciseId,
-          reason: `Для твоего профиля модель оценивает SFR замены в ${upgrade.sfr.toFixed(1)} вместо ${low.sfrLongLevers.toFixed(1)}.`,
+          reason: `Для твоего профиля модель оценивает SFR замены в ${upgrade.sfr.toFixed(1)} вместо ${lowSfr.toFixed(1)}.`,
         });
       }
     }
@@ -289,7 +308,7 @@ export class HypertrophyAuditEngine {
       recommendations: totalSets ? recommendations : [],
       regions: volumes,
       unmapped,
-      totalSets,
+      totalSets: round1(totalSets),
     };
   }
 
@@ -304,6 +323,7 @@ export class HypertrophyAuditEngine {
       now?: Date;
       inventory?: GymInventoryAdapter;
       weakLinks?: WeakLinkContext;
+      energyStatus?: EnergyStatus;
     } = {},
   ): HypertrophyAuditReport {
     const now = options.now ?? new Date();
@@ -317,7 +337,24 @@ export class HypertrophyAuditEngine {
       now,
       timeZone: tz,
     }).sets();
-    const weeklySets = facts.map(({ entry, set }) => volumeEntry(entry, set));
+    const weeklySets = facts.map(({ entry, set }) => {
+      const rir = LaidV2Log.effectiveRir(set);
+      const effortWeight =
+        rir !== null && Number.isFinite(rir) && rir >= 5
+          ? 0.35
+          : rir !== null && Number.isFinite(rir) && rir >= 4
+            ? 0.65
+            : set.reps > 30
+              ? 0.65
+              : 1;
+      const effective = round2(this.setExecutionWeight(entry, set) * effortWeight);
+      return volumeEntry(entry, set, effective);
+    });
+    const suppressedCount = facts.filter((f) => f.set.laidV2?.suppressed).length;
+    const suppressBlindSpots =
+      facts.length > 0 &&
+      (facts.some((f) => f.set.laidV2?.plan?.mode === "readiness" || f.set.laidV2?.plan?.mode === "deload") ||
+        suppressedCount >= facts.length * 0.5);
     return this.auditWeek(
       weeklySets,
       options.longLevers === true,
@@ -325,6 +362,7 @@ export class HypertrophyAuditEngine {
       now.getTime(),
       options.inventory ?? STANDARD_GYM_INVENTORY_ADAPTER,
       options.weakLinks,
+      { energyStatus: options.energyStatus, suppressBlindSpots },
     );
   }
 
@@ -338,6 +376,7 @@ export class HypertrophyAuditEngine {
       nowMs?: number;
       inventory?: GymInventoryAdapter;
       weakLinks?: WeakLinkContext;
+      energyStatus?: EnergyStatus;
     } = {},
   ): HypertrophyAuditReport {
     const weeklySets: WeeklyExerciseVolume[] = [];
@@ -350,7 +389,11 @@ export class HypertrophyAuditEngine {
       const daysPerWeek = from ? 1 : r.eightDayCycle ? 7 / 8 : Math.max(1, r.days.length);
       for (const ex of r.exercises) {
         for (const set of ex.sets) {
-          if (!set.warmup) weeklySets.push(volumeEntry(ex, set, daysPerWeek));
+          if (!set.warmup) {
+            const execWeight = this.setExecutionWeight(ex, set);
+            const effective = execWeight === 1 ? daysPerWeek : round2(daysPerWeek * execWeight);
+            weeklySets.push(volumeEntry(ex, set, effective));
+          }
         }
       }
     }
@@ -361,7 +404,16 @@ export class HypertrophyAuditEngine {
       options.nowMs ?? Date.now(),
       options.inventory ?? STANDARD_GYM_INVENTORY_ADAPTER,
       options.weakLinks,
+      { energyStatus: options.energyStatus },
     );
+  }
+
+  private setExecutionWeight(entry: WorkoutExercise, set: SetEntry): number {
+    const side = set.performedSides ?? entry.performedSides;
+    const sideWeight = side === "left" || side === "right" ? 0.5 : 1;
+    const rom = ExecutionIdentity.profile(entry, set)?.rom;
+    const romWeight = rom === "shortened_partial" ? 0.65 : 1;
+    return sideWeight * romWeight;
   }
 
   private pickBestSafeRegionCandidate(

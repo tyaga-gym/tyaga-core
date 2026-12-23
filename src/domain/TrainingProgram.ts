@@ -1,3 +1,4 @@
+import { BiomechanicsProfileStore } from "./BiomechanicsProfile";
 import { JointGuardEngine, JointPainStore } from "./JointGuardEngine";
 import { LaidV2Log } from "./LaidV2Log";
 import { LaidV2Progression } from "./LaidV2Progression";
@@ -302,7 +303,7 @@ export class TrainingProgram {
               : r.progression === "double" && progressive && jumpTooLarge
                 ? `Шаг +${r.incrementKg} кг — это +${Math.round(relativeJump * 100)}% от ${work[0].weight} кг (слишком резкий скачок). Сначала добавь 1–2 повторения с тем же весом или возьми меньший шаг.`
                 : undefined,
-          sets: sets.map(({ laidV2: _laidV2, ...s }) => {
+          sets: sets.map(({ laidV2: _laidV2, droppedBy: _droppedBy, ...s }) => {
             const idx = s.warmup ? -1 : index++;
             const ref = idx < 0 ? undefined : refs?.length
               ? refs.find((candidate) => candidate.laidV2?.plan?.index === idx) : (work[idx] ?? work.at(-1));
@@ -344,7 +345,7 @@ export class TrainingProgram {
       }),
     };
     return laid ? this.withLaid(built, laid, {
-      returnPlan, accountId: options?.accountId, cycle: options?.cycle, phaseDate,
+      returnPlan, accountId: options?.accountId, longLevers: options?.longLevers, cycle: options?.cycle, phaseDate,
       slotHistory, manualDeload: options?.manualDeload,
     }) : built;
   }
@@ -397,20 +398,21 @@ export class TrainingProgram {
   private withLaid(
     workout: Workout,
     plan: LaidDayPlan,
-    options: { returnPlan?: DetrainingPlan | null; accountId?: string; cycle?: readonly Routine[]; phaseDate: string; slotHistory: Map<string, WorkoutExercise["sets"]>; manualDeload?: boolean },
+    options: { returnPlan?: DetrainingPlan | null; accountId?: string; longLevers?: boolean; cycle?: readonly Routine[]; phaseDate: string; slotHistory: Map<string, WorkoutExercise["sets"]>; manualDeload?: boolean },
   ): Workout {
     const p = this.routine.periodization!;
     const day = p.day;
     const subs = (options?.cycle?.length ? LaidDupPlan.cyclePeriodization(options.cycle)?.substitutions : undefined) ?? p.substitutions;
     const totalWeeks = LaidDupPlan.totalWeeks(p);
-    const isV3 = p.version === "v3";
     const isV2 = p.version === "v2";
     const detrainPlan = isV2 && !plan.isDeload && options?.returnPlan?.active ? options.returnPlan : null;
     const inv = toProgressionInventory(GymInventoryStore.read(options?.accountId));
     const painNow = Date.parse(`${workout.date}T12:00:00Z`);
     const painLogs = isV2 ? JointPainStore.read(undefined, painNow, options.accountId) : [];
+    const longLevers =
+      options.longLevers ?? BiomechanicsProfileStore.read(undefined, options.accountId).longLevers;
     const guard = painLogs.length ? new JointGuardEngine() : null;
-    const restrained = (exerciseId: string) => !!guard && guard.evaluateExerciseSafety(exerciseId, painLogs, false, painNow).action !== "allow";
+    const restrained = (exerciseId: string) => !!guard && guard.evaluateExerciseSafety(exerciseId, painLogs, longLevers, painNow).action !== "allow";
     const detrainPct = detrainPlan?.active ? Math.round((1 - detrainPlan.weightMultiplier) * 100) : 0;
     const week = LaidDupPlan.weekLabel(plan.position, { isDeload: plan.isDeload, totalWeeks, version: p.version });
     const notesParts = [
@@ -423,11 +425,9 @@ export class TrainingProgram {
         : []),
       ...(plan.isDeload
         ? [
-            isV3
-              ? "Активная разгрузка DUP v3 (80–82,5 % ТМ на базе, −10 % веса и −50 % подходов в подсобке, RIR 4)."
-              : isV2
-                ? "Активная разгрузка DUP v2 (75 % ТМ на базе, −15 % веса и −50 % подходов в подсобке, RIR 4–5)."
-                : "Разгрузочная неделя (55–65 %, половина подходов, RIR 3–4).",
+            isV2
+              ? "Активная разгрузка DUP v2 (75 % ТМ на базе, −15 % веса и −50 % подходов в подсобке, RIR 4–5)."
+              : "Разгрузочная неделя (55–65 %, половина подходов, RIR 3–4).",
           ]
         : []),
     ].filter(Boolean);
@@ -478,7 +478,7 @@ export class TrainingProgram {
           const working = entry.sets.filter((s) => !s.warmup);
           const keep = Math.max(1, Math.floor(working.length * 0.5));
           const keptIds = new Set(working.slice(0, keep).map((s) => s.id));
-          const factor = isV3 ? 0.9 : isV2 ? 0.85 : 0.65;
+          const factor = isV2 ? 0.85 : 0.65;
           const sets = entry.sets
             .filter((s) => s.warmup || keptIds.has(s.id))
             .map((s) =>
@@ -495,11 +495,9 @@ export class TrainingProgram {
           return {
             ...entry,
             sets,
-            progressionNote: isV3
-              ? "Активная разгрузка DUP v3: −10 % веса, половина подходов, RIR 4 (LP отключены)."
-              : isV2
-                ? "Активная разгрузка DUP v2: −15 % веса, половина подходов, RIR 4–5 (без отказа)."
-                : "Разгрузочная неделя: 65 % рабочего веса, половина подходов, RIR 3–4 (без отказа).",
+            progressionNote: isV2
+              ? "Активная разгрузка DUP v2: −15 % веса, половина подходов, RIR 4–5 (без отказа)."
+              : "Разгрузочная неделя: 65 % рабочего веса, половина подходов, RIR 3–4 (без отказа).",
           };
         }
         const reps = LaidDupPlan.auxReps(day, entry.exerciseId, plan.position.inWave, subs, p.version);
@@ -627,7 +625,7 @@ export class TrainingProgram {
       restSeconds: workout.restSeconds ?? 90,
       exercises: workout.exercises.map((e) => ({
         ...structuredClone(e),
-        sets: e.sets.map(({ laidV2: _laidV2, ...s }) => ({
+        sets: e.sets.filter((s) => !s.droppedBy).map(({ laidV2: _laidV2, droppedBy: _droppedBy, ...s }) => ({
           ...s,
           id: crypto.randomUUID(),
           done: false,

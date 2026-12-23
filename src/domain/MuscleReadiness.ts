@@ -1,5 +1,6 @@
 import { addCalendarDays, localDate, type Exercise, type Muscle, type Workout } from "../lib/model";
 import { AnalyticsFacts } from "./AnalyticsFacts";
+import { LaidV2Log } from "./LaidV2Log";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
 
 const MS_PER_DAY = 86_400_000;
@@ -484,10 +485,11 @@ export class MuscleReadiness {
 
       const roles = MuscleReadiness.muscleRolesV2(exercise);
       const eDmg = MuscleReadiness.eccentricDamageFactor(exercise);
+      const rir = LaidV2Log.effectiveRir(set);
       const mRir =
-        set.rir === 0
+        rir === 0
           ? 1.35
-          : set.rir !== null && Number.isFinite(set.rir) && set.rir <= 2
+          : rir !== null && Number.isFinite(rir) && rir <= 2
             ? 1.0
             : 0.7;
 

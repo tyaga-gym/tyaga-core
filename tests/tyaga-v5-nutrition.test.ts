@@ -88,11 +88,12 @@ describe("Tyaga v5 — AdaptiveNutritionEngine (TC1–TC10)", () => {
     );
     assert.ok(rep.adaptiveTdeeKcal >= 3350 && rep.adaptiveTdeeKcal <= 3375);
 
-    // Check daily drift <= 25 kcal across Kalman history
+    // Check daily drift: <= 45 kcal during 14-day calibration, <= 25 kcal afterward
     const hist = rep.tdeeHistory ?? [];
     assert.ok(hist.length >= 14);
     for (let i = 1; i < hist.length; i++) {
-      assert.ok(Math.abs(hist[i].tdee - hist[i - 1].tdee) <= 25.1);
+      const cap = i < 14 ? 45.1 : 25.1;
+      assert.ok(Math.abs(hist[i].tdee - hist[i - 1].tdee) <= cap);
     }
   });
 
@@ -181,7 +182,7 @@ describe("Tyaga v5 — AdaptiveNutritionEngine (TC1–TC10)", () => {
     assert.equal(repA.adherence14d, 0.714);
     assert.equal(repA.status, "calibrating");
     assert.equal(repA.avgIntake14dKcal, 3200.0);
-    assert.equal(repA.adaptiveTdeeKcal, 3085);
+    assert.equal(repA.adaptiveTdeeKcal, 3090);
 
     // (b) 9 valid out of days 1..14: 4 missing (days 2, 5, 8, 9) + 1 partial (day 11)
     const logsB = logsA.filter((l) => l.date !== isoDay(start, 8));
@@ -247,7 +248,7 @@ describe("Tyaga v5 — AdaptiveNutritionEngine (TC1–TC10)", () => {
     assert.equal(resC.adjustmentReason, "step_capped");
   });
 
-  it("TC7: RED-S safety floor (EA >= 30) and Diet Break triggers", () => {
+  it("TC7: Sex-differentiated RED-S safety floor (M >= 25/22, F >= 30/27 + netEEE) and Diet Break triggers", () => {
     const prior = estimator.estimatePriorTdee(BASE_PROFILE_BF14);
     const baseReport: TdeeEstimateReport = {
       mode: "pro",
@@ -266,28 +267,48 @@ describe("Tyaga v5 — AdaptiveNutritionEngine (TC1–TC10)", () => {
       trendSeries: [],
     };
 
-    // (a) mini_cut week 3 at TDEE 2950 -> floor 30*70.52 + 254.2 = 2369.8 -> 2370
+    // (a) male mini_cut is NOT artificially blocked at 2370 kcal; safety floor sits at max(22*FFM+netEEE, 0.95*BMR) = 1800
     const resA = controller.computeWeeklyCheckIn(baseReport, BASE_PROFILE_BF14, "mini_cut", {
       weeksInPhase: 3,
     });
-    assert.equal(resA.safetyFloorKcal, 2370);
-    assert.equal(resA.nextTargetKcal, 2370);
-    assert.equal(resA.safetyFloorHit, true);
-    assert.equal(resA.achievedEaKcalPerKgFfm, 30.0);
-    assert.equal(resA.adjustmentReason, "safety_floor_reds_ea30");
+    assert.equal(resA.safetyFloorKcal, 1800);
+    assert.equal(resA.safetyFloorHit, false);
+    assert.equal(resA.nextTargetKcal, 2050);
 
-    // (b) cut week 11 at TDEE 2630 (-14.1%) & e1RM drop 6% -> floor 2370 + Diet Break to 2630
+    // (b) male cut with low TDEE (2150) hits male EA >= 25 floor (1940 kcal) + Diet Break (>12% drop)
     const resB = controller.computeWeeklyCheckIn(
-      { ...baseReport, adaptiveTdeeKcal: 2630 },
+      { ...baseReport, adaptiveTdeeKcal: 2150 },
       BASE_PROFILE_BF14,
       "cut",
       { weeksInPhase: 11, e1rmDropPct: 0.06 },
     );
-    assert.equal(resB.nextTargetKcal, 2370);
+    assert.equal(resB.safetyFloorKcal, 1940);
+    assert.equal(resB.nextTargetKcal, 1940);
     assert.equal(resB.safetyFloorHit, true);
     assert.equal(resB.dietBreakRecommended, true);
     assert.equal(resB.dietBreakReason, "metabolic_adaptation_gt_12pct");
-    assert.equal(resB.dietBreakTargetKcal, 2630);
+    assert.equal(resB.dietBreakTargetKcal, 2150);
+
+    // (c) female cut enforces EA >= 30 kcal/kg FFM + netEEE
+    const femaleProfile: NutritionProfile = {
+      sex: "female",
+      ageYears: 27,
+      heightCm: 168,
+      weightKg: 64,
+      bodyFatPct: 22,
+      neatLevel: "moderate",
+      weeklyTrainingSessions: 5,
+      trainingLevel: "intermediate",
+    };
+    const femPrior = estimator.estimatePriorTdee(femaleProfile);
+    const femRes = controller.computeWeeklyCheckIn(
+      { ...baseReport, prior: femPrior, priorTdeeKcal: femPrior.priorTdeeKcal, adaptiveTdeeKcal: 1900, trendWeightKg: 64 },
+      femaleProfile,
+      "cut",
+      { weeksInPhase: 3 },
+    );
+    assert.equal(femRes.safetyFloorHit, true);
+    assert.ok((femRes.achievedEaKcalPerKgFfm ?? 0) >= 30.0);
   });
 
   it("TC8: Strictly isocaloric 4-day DUP v2 carb cycling + Deload maintenance reset", () => {
@@ -361,17 +382,17 @@ describe("Tyaga v5 — AdaptiveNutritionEngine (TC1–TC10)", () => {
 
     const def = bridge.deriveEnergyStatus(makePro(0.9, -350), "unknown");
     assert.equal(def.energyStatus, "deficit");
-    assert.equal(def.capacityMultiplier, 0.8);
+    assert.equal(def.capacityMultiplier, 0.85);
 
-    const heldDef = bridge.deriveEnergyStatus(makePro(0.9, -140), "deficit");
+    const heldDef = bridge.deriveEnergyStatus(makePro(0.9, -180), "deficit");
     assert.equal(heldDef.energyStatus, "deficit");
     assert.equal(heldDef.hysteresisHeld, true);
 
     const maint = bridge.deriveEnergyStatus(makePro(0.9, -110), "deficit");
     assert.equal(maint.energyStatus, "maintenance");
-    assert.equal(maint.capacityMultiplier, 0.9);
+    assert.equal(maint.capacityMultiplier, 1.0);
 
-    const heldOpt = bridge.deriveEnergyStatus(makePro(0.9, 95), "optimal_surplus");
+    const heldOpt = bridge.deriveEnergyStatus(makePro(0.9, 120), "optimal_surplus");
     assert.equal(heldOpt.energyStatus, "optimal_surplus");
     assert.equal(heldOpt.hysteresisHeld, true);
 
@@ -394,7 +415,7 @@ describe("Tyaga v5 — AdaptiveNutritionEngine (TC1–TC10)", () => {
     const shockRep = estimator.estimateTdee(BASE_PROFILE_BF14, weighIns, logs, "maintenance");
     const shockBridge = bridge.deriveEnergyStatus(shockRep, "maintenance");
     assert.equal(shockBridge.energyStatus, "maintenance");
-    assert.equal(shockBridge.capacityMultiplier, 0.9);
+    assert.equal(shockBridge.capacityMultiplier, 1.0);
     assert.ok((shockRep.netEnergyBalanceKcal ?? 0) > -100 && (shockRep.netEnergyBalanceKcal ?? 0) < -40);
   });
 

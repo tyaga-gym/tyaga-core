@@ -20,6 +20,7 @@ export interface IntraSessionInput {
   exerciseId: string;
   isCompoundAxial: boolean;
   loadMode?: E1RMLoadMode;
+  bodyMassKg?: number;
   plannedWeight: number;
   targetReps: number;
   targetRIR: number;
@@ -43,10 +44,48 @@ export interface IntraSessionAdjustment {
 /**
  * Модуль 3: Внутритренировочная авторегуляция.
  * 1) Дифференцированная предтренировочная коррекция (осевая база vs подсобка/изоляция).
- * 2) Реакция на 1-й рабочий / топ-сет в реальном времени с мёртвой зоной тишины [-1.0 .. +1.5]
+ * 2) Реакция на 1-й рабочий / топ-сет в реальном времени с мёртвой зоной тишины [-1.0 .. +2.5)
  *    и правилом Stop-Set при критической просадке.
  */
 export class IntraSessionAutoregulator {
+  private static assistedIncreaseTarget(
+    plannedWeight: number,
+    bodyMassKg: number | undefined,
+    netMultiplier: number,
+    loadMode: E1RMLoadMode,
+    inv: ProgressionInventory,
+    step: number,
+  ): number {
+    if (bodyMassKg !== undefined && Number.isFinite(bodyMassKg) && bodyMassKg > 0) {
+      const net = Math.max(0, bodyMassKg - plannedWeight);
+      const scaledAssist = Math.max(0, bodyMassKg - net * netMultiplier);
+      return roundToEquipment(Math.max(plannedWeight + step, scaledAssist), loadMode, inv, "ceil");
+    }
+    return roundToEquipment(plannedWeight + step, loadMode, inv, "ceil");
+  }
+
+  private static forcedEquipmentDrop(
+    plannedWeight: number,
+    candidateWeight: number,
+    step: number,
+    loadMode: E1RMLoadMode,
+    inv: ProgressionInventory,
+  ): { weight: number; capped: boolean } {
+    if (plannedWeight <= 0 || candidateWeight < plannedWeight) {
+      return { weight: candidateWeight, capped: false };
+    }
+    const forcedDrop = roundDownToEquipment(
+      Math.max(0, plannedWeight - step),
+      plannedWeight,
+      loadMode,
+      inv,
+      "floor",
+    );
+    return forcedDrop < plannedWeight
+      ? { weight: forcedDrop, capped: false }
+      : { weight: plannedWeight, capped: true };
+  }
+
   /** 1. Предтренировочный модификатор готовности с учётом типа движения и инвентаря. */
   static preSessionAdjustment(params: {
     status: PreSessionReadiness;
@@ -54,6 +93,7 @@ export class IntraSessionAutoregulator {
     plannedWeight: number;
     plannedSetsCount: number;
     loadMode: E1RMLoadMode;
+    bodyMassKg?: number;
     inventory?: ProgressionInventory;
   }): PreSessionAdjustmentResult {
     const inv = params.inventory ?? toProgressionInventory();
@@ -75,16 +115,16 @@ export class IntraSessionAutoregulator {
           ? 0.9
           : 0.95;
 
+    const step = equipmentStepKg(params.plannedWeight, params.loadMode, inv);
     const adjustedWeight =
       params.loadMode === "assisted_bodyweight"
-        ? roundToEquipment(
-            Math.max(
-              params.plannedWeight + equipmentStepKg(params.plannedWeight, params.loadMode, inv),
-              params.plannedWeight / weightMultiplier,
-            ),
+        ? IntraSessionAutoregulator.assistedIncreaseTarget(
+            params.plannedWeight,
+            params.bodyMassKg,
+            weightMultiplier,
             params.loadMode,
             inv,
-            "ceil",
+            step,
           )
         : params.plannedWeight > 0
           ? roundDownToEquipment(
@@ -114,7 +154,11 @@ export class IntraSessionAutoregulator {
     const inv = input.inventory ?? toProgressionInventory();
     const loadMode: E1RMLoadMode = input.loadMode ?? "total_external";
     const deltaReps = input.actualReps - input.targetReps;
-    const deltaRir = (input.actualRIR ?? input.targetRIR) - input.targetRIR;
+    const effectiveRir =
+      input.actualRIR === null && input.actualReps < input.targetReps
+        ? Math.min(input.targetRIR, 0.5)
+        : input.actualRIR;
+    const deltaRir = (effectiveRir ?? input.targetRIR) - input.targetRIR;
     const deviation = Math.round((deltaReps + deltaRir) * 100) / 100;
 
     // Если оставшихся подходов нет — тишина
@@ -131,8 +175,13 @@ export class IntraSessionAutoregulator {
       };
     }
 
-    // Мёртвая зона тишины: [-1.0 .. +1.5]
-    if (deviation >= -1.0 && deviation <= 1.5) {
+    // Пороги масштабируются на многоповторке (>10 повт.), сохраняя [-1.0 .. +2.5) на базе
+    const repScale = input.targetReps > 10 ? Math.sqrt(input.targetReps / 10) : 1;
+    const deadLow = -1.0 * repScale;
+    const deadHigh = 2.5 * repScale;
+    const severeCut = -2.5 * repScale;
+
+    if (deviation >= deadLow && deviation < deadHigh) {
       return {
         shouldNotify: false,
         status: "deadzone",
@@ -146,27 +195,17 @@ export class IntraSessionAutoregulator {
     }
 
     const step = equipmentStepKg(input.plannedWeight, loadMode, inv);
-
     const isAssisted = loadMode === "assisted_bodyweight";
+    const hasBw = isAssisted && input.bodyMassKg !== undefined && Number.isFinite(input.bodyMassKg) && input.bodyMassKg > 0;
 
-    // Запас выше плана (+1.5 < E_dev < +2.5 — мягкая зона без шума; >= +2.5 — High Performance)
-    if (deviation > 1.5) {
-      if (deviation < 2.5) {
-        return {
-          shouldNotify: false,
-          status: "deadzone",
-          deviation,
-          adjustedWeight: input.plannedWeight,
-          loadDropPct: 0,
-          repCap: null,
-          dropLastSet: false,
-          messageShort: "",
-        };
-      }
+    // High Performance: deviation >= deadHigh (+2.5 * repScale)
+    if (deviation >= deadHigh) {
       if (isAssisted) {
+        const net = hasBw ? Math.max(0, input.bodyMassKg! - input.plannedWeight) : 0;
+        const rawTarget = hasBw ? Math.max(0, input.bodyMassKg! - net * 1.025) : Math.max(0, input.plannedWeight - step);
         const nextAssist =
           input.plannedWeight > 0
-            ? roundToEquipment(Math.max(0, input.plannedWeight - step), loadMode, inv, "floor")
+            ? roundToEquipment(Math.min(Math.max(0, input.plannedWeight - step), rawTarget), loadMode, inv, "floor")
             : 0;
         const lowered = nextAssist < input.plannedWeight;
         return {
@@ -202,30 +241,30 @@ export class IntraSessionAutoregulator {
       };
     }
 
-    // Критическая просадка: E_dev <= -2.5
-    if (deviation <= -2.5) {
+    const assistedDropTarget = (pct: number) =>
+      IntraSessionAutoregulator.assistedIncreaseTarget(
+        input.plannedWeight,
+        input.bodyMassKg,
+        1 + pct,
+        loadMode,
+        inv,
+        step,
+      );
+
+    // Критическая просадка: deviation <= severeCut (-2.5 * repScale)
+    if (deviation <= severeCut) {
       const pct = input.isCompoundAxial ? -0.1 : -0.075;
       let nextWeight = isAssisted
-        ? roundToEquipment(input.plannedWeight + step, loadMode, inv, "ceil")
+        ? assistedDropTarget(pct)
         : input.plannedWeight > 0
           ? roundDownToEquipment(input.plannedWeight * (1 + pct), input.plannedWeight, loadMode, inv, "nearest")
           : input.plannedWeight;
       let repCap: number | null = Math.max(1, input.targetReps - 1);
 
-      if (!isAssisted && input.plannedWeight > 0 && nextWeight >= input.plannedWeight) {
-        const forcedDrop = roundDownToEquipment(
-          Math.max(0, input.plannedWeight - step),
-          input.plannedWeight,
-          loadMode,
-          inv,
-          "floor",
-        );
-        if (forcedDrop < input.plannedWeight) {
-          nextWeight = forcedDrop;
-        } else {
-          nextWeight = input.plannedWeight;
-          repCap = Math.max(1, input.targetReps - 2);
-        }
+      if (!isAssisted) {
+        const drop = IntraSessionAutoregulator.forcedEquipmentDrop(input.plannedWeight, nextWeight, step, loadMode, inv);
+        nextWeight = drop.weight;
+        if (drop.capped) repCap = Math.max(1, input.targetReps - 2);
       }
 
       // Stop-Set Rule: убираем последний подход только если останется минимум 1 оставшийся (итого ≥2 рабочих с уже сделанным)
@@ -250,29 +289,22 @@ export class IntraSessionAutoregulator {
       };
     }
 
-    // Просадка: -2.5 < E_dev < -1.0
+    // Умеренная просадка (fatigued): снижаем вес БЕЗ одновременного урезания повторов;
+    // repCap вводим только если шаг оборудования не позволяет снизить вес.
     const pct = -0.05;
     let nextWeight = isAssisted
-      ? roundToEquipment(input.plannedWeight + step, loadMode, inv, "ceil")
+      ? assistedDropTarget(pct)
       : input.plannedWeight > 0
         ? roundDownToEquipment(input.plannedWeight * (1 + pct), input.plannedWeight, loadMode, inv, "nearest")
         : input.plannedWeight;
-    let repCap: number | null = Math.max(1, input.targetReps - 1);
+    let repCap: number | null = null;
 
-    if (!isAssisted && input.plannedWeight > 0 && nextWeight >= input.plannedWeight) {
-      const forcedDrop = roundDownToEquipment(
-        Math.max(0, input.plannedWeight - step),
-        input.plannedWeight,
-        loadMode,
-        inv,
-        "floor",
-      );
-      if (forcedDrop < input.plannedWeight) {
-        nextWeight = forcedDrop;
-      } else {
-        nextWeight = input.plannedWeight;
-        repCap = Math.max(1, input.targetReps - 2);
-      }
+    if (!isAssisted) {
+      const drop = IntraSessionAutoregulator.forcedEquipmentDrop(input.plannedWeight, nextWeight, step, loadMode, inv);
+      nextWeight = drop.weight;
+      if (drop.capped) repCap = Math.max(1, input.targetReps - 1);
+    } else if (nextWeight <= input.plannedWeight) {
+      repCap = Math.max(1, input.targetReps - 1);
     }
 
     return {
@@ -284,7 +316,9 @@ export class IntraSessionAutoregulator {
       repCap,
       dropLastSet: false,
       messageShort: isAssisted
-        ? `Усталость: увеличить помощь до ${nextWeight} кг на оставшиеся ${input.remainingSetsCount}`
+        ? repCap !== null
+          ? `Усталость: держи потолок ${repCap} повт. на оставшиеся ${input.remainingSetsCount}`
+          : `Усталость: увеличить помощь до ${nextWeight} кг на оставшиеся ${input.remainingSetsCount}`
         : nextWeight < input.plannedWeight
           ? `Усталость: снизить оставшиеся ${input.remainingSetsCount} до ${nextWeight} кг (−5 %)`
           : `Усталость: держи потолок ${repCap} повт. на оставшиеся ${input.remainingSetsCount}`,
