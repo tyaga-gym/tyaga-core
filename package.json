@@ -7,7 +7,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/tyaga-app/tyaga-core.git"
+    "url": "https://github.com/tyaga-gym/tyaga-core.git"
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
