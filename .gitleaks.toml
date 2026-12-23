@@ -1,0 +1,12 @@
+title = "tyaga-core gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "False positives on browser localStorage key names in domain code history"
+regexTarget = "line"
+regexes = [
+  '''tyaga-joint-pain-logs-v3''',
+  '''tyaga-gym-inventory-v1''',
+]
