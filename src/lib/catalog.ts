@@ -33,7 +33,7 @@ const legacy: Exercise[] = CATALOG_V1.map((e) => ({
   provenance: {
     curator: "Tyaga v1",
     reviewedAt: null,
-    license: "MIT",
+    license: "MITNC-1.0",
     reviewStatus: "legacy-unreviewed",
   },
 }));

@@ -1,6 +1,6 @@
 # Third-party materials
 
-The MIT licence at the root covers Tyaga application code and original curated
+The MIT + NO CLAUDE License (`MITNC-1.0`) at the root covers Tyaga application code and original curated
 metadata. It does not relicense the following third-party content.
 
 ## Muscle map
@@ -36,7 +36,7 @@ The Russian release in `data/wger/catalog-v2-ru.json` is an adaptation of the
 immutable `catalog-v1.json`. Russian names and aliases were editorially translated
 with AI assistance; descriptions were machine translated at build time. Original
 descriptions and attributions remain in each record. These translations retain
-the applicable original CC BY-SA/CC0 licence, not the application's MIT licence.
+the applicable original CC BY-SA/CC0 licence, not the application's MITNC-1.0 licence.
 Tyaga does not claim scientific or professional certification of these records.
 
 ## Product inspiration

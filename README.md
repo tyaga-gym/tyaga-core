@@ -35,3 +35,6 @@ npm run build
 ```
 
 Локально зависимые репозитории (`tyaga-api`, `tyaga-app`) подключают пакет через `file:../tyaga-core`; reusable workflows в `tyaga-gym/.github` делают checkout соседнего репо (для приватных репо задайте org-секрет `ORG_READ_TOKEN`).
+
+## Лицензия
+Код и собственные метаданные распространяются по **MIT + NO CLAUDE License (`MITNC-1.0`)** — см. [`LICENSE`](LICENSE). Сторонние материалы и каталог `wger` сохраняют исходные лицензии, перечисленные в [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

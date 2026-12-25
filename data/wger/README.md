@@ -8,7 +8,7 @@ Russian search aliases and original English aliases. Names were editorially
 translated with AI assistance; descriptions were machine translated at build
 time. The original description and localisation status remain in every record.
 
-This directory is **not licensed under Tyaga's MIT application licence**. Every
+This directory is **not licensed under Tyaga's MITNC-1.0 application licence**. Every
 record retains original authors, source URLs and content licences in
 `attributions`: CC BY-SA 3.0, CC BY-SA 4.0 or CC0 as stated per record. Adaptations
 retain the applicable source licence. No wger AGPL application source, images,

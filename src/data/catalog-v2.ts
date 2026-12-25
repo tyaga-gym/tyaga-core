@@ -139,7 +139,7 @@ function entry(d: Definition): Exercise {
       curator: "Tyaga editorial / AI-assisted, not clinician-certified",
       reviewedAt: "2026-10-07",
       license:
-        "MIT — original Tyaga metadata; referenced sources retain their own licenses",
+        "MITNC-1.0 — original Tyaga metadata; referenced sources retain their own licenses",
       reviewStatus: "editorial",
     },
   };

@@ -156,7 +156,7 @@ function entry(d: Definition): Exercise {
     provenance: {
       curator: "Tyaga v3",
       reviewedAt: null,
-      license: "MIT",
+      license: "MITNC-1.0",
       reviewStatus: "editorial",
     },
   };

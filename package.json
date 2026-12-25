@@ -4,7 +4,7 @@
   "private": false,
   "type": "module",
   "description": "Tyaga domain engines, shared contracts, exercise catalog, and D1/SQLite migrations",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "https://github.com/tyaga-gym/tyaga-core.git"
