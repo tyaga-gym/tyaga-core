@@ -1,138 +1,28 @@
 import type { E1RMLoadMode } from "./OneRepMaxFormulas";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
-import { DEFAULT_GYM_INVENTORY, type GymInventory } from "./GymInventory";
+import {
+  DEFAULT_PHYSIOLOGICAL_REP_CAP,
+  EquipmentStepPolicy,
+  equipmentStepKg,
+  roundDownToEquipment,
+  roundToEquipment,
+  toProgressionInventory,
+  type ProgressionInventory,
+  type RoundMode,
+  type StepUpgradeStrategy,
+} from "./EquipmentStepPolicy";
 
-export type RoundMode = "nearest" | "ceil" | "floor";
-
-export interface ProgressionInventory {
-  barbellWeightKg: number;
-  minPlateKg: number;
-  dumbbellStepsKg?: number[];
-  stackStepKg: number;
-}
-
-export function toProgressionInventory(
-  inv: Partial<GymInventory> & Partial<ProgressionInventory> = DEFAULT_GYM_INVENTORY,
-): ProgressionInventory {
-  return {
-    barbellWeightKg: inv.barbellWeightKg ?? inv.barWeightKg ?? DEFAULT_GYM_INVENTORY.barWeightKg,
-    minPlateKg: inv.minPlateKg ?? DEFAULT_GYM_INVENTORY.minPlateKg,
-    ...(inv.dumbbellStepsKg ? { dumbbellStepsKg: inv.dumbbellStepsKg } : {}),
-    stackStepKg: inv.stackStepKg ?? 5,
-  };
-}
-
-/** Определяет минимальный физический шаг изменения веса для данного типа отягощения и инвентаря зала. */
-export function equipmentStepKg(
-  currentWeightKg: number,
-  loadMode: E1RMLoadMode,
-  inventory: ProgressionInventory = toProgressionInventory(),
-): number {
-  switch (loadMode) {
-    case "total_external":
-      return Math.max(0.5, inventory.minPlateKg * 2);
-    case "per_implement": {
-      const steps = inventory.dumbbellStepsKg;
-      if (steps && steps.length >= 2) {
-        const sorted = [...steps].sort((a, b) => a - b);
-        const next = sorted.find((v) => v > currentWeightKg + 1e-6);
-        if (next !== undefined) {
-          return Math.max(0.5, Math.round((next - currentWeightKg) * 100) / 100);
-        }
-        return Math.max(0.5, sorted[sorted.length - 1] - sorted[sorted.length - 2]);
-      }
-      if (currentWeightKg <= 10) return 1.0;
-      if (currentWeightKg <= 30) return 2.0;
-      return 2.5;
-    }
-    case "machine_stack":
-      return Math.max(0.5, inventory.stackStepKg || 5);
-    case "added_bodyweight":
-      return Math.max(0.5, inventory.minPlateKg);
-    case "assisted_bodyweight":
-      return Math.max(0.5, inventory.stackStepKg || 5);
-    default:
-      return Math.max(0.5, inventory.minPlateKg * 2);
-  }
-}
-
-/**
- * Детерминированное округление сырого веса под реальный инвентарь зала.
- */
-export function roundToEquipment(
-  rawWeightKg: number,
-  loadMode: E1RMLoadMode,
-  inventory: ProgressionInventory = toProgressionInventory(),
-  roundMode: RoundMode = "nearest",
-): number {
-  if (!Number.isFinite(rawWeightKg) || rawWeightKg <= 0) {
-    if (loadMode === "total_external") return inventory.barbellWeightKg;
-    return 0;
-  }
-  if (loadMode === "bodyweight" || loadMode === "legacy_unspecified") {
-    return Math.round(rawWeightKg * 100) / 100;
-  }
-
-  if (loadMode === "per_implement" && inventory.dumbbellStepsKg?.length) {
-    const sorted = [...inventory.dumbbellStepsKg].sort((a, b) => a - b);
-    if (rawWeightKg <= sorted[0]) return sorted[0];
-    if (rawWeightKg >= sorted[sorted.length - 1]) return sorted[sorted.length - 1];
-    if (roundMode === "ceil") {
-      return sorted.find((v) => v >= rawWeightKg - 1e-6) ?? sorted[sorted.length - 1];
-    }
-    if (roundMode === "floor") {
-      for (let i = sorted.length - 1; i >= 0; i--) {
-        if (sorted[i] <= rawWeightKg + 1e-6) return sorted[i];
-      }
-      return sorted[0];
-    }
-    let best = sorted[0];
-    let bestDiff = Math.abs(rawWeightKg - best);
-    for (const v of sorted) {
-      const d = Math.abs(rawWeightKg - v);
-      if (d < bestDiff) {
-        best = v;
-        bestDiff = d;
-      }
-    }
-    return best;
-  }
-
-  const step = equipmentStepKg(rawWeightKg, loadMode, inventory);
-  const minWeight =
-    loadMode === "total_external"
-      ? inventory.barbellWeightKg
-      : loadMode === "added_bodyweight" || loadMode === "assisted_bodyweight"
-        ? 0
-        : step;
-
-  const fn =
-    roundMode === "ceil" ? Math.ceil : roundMode === "floor" ? Math.floor : Math.round;
-  const snapped = fn(rawWeightKg / step) * step;
-  return Math.round(Math.max(minWeight, snapped) * 100) / 100;
-}
-
-export function roundDownToEquipment(
-  rawWeightKg: number,
-  ceilingWeightKg: number,
-  loadMode: E1RMLoadMode,
-  inventory: ProgressionInventory = toProgressionInventory(),
-  roundMode: RoundMode = "floor",
-): number {
-  if (!Number.isFinite(rawWeightKg) || rawWeightKg <= 0) {
-    if (loadMode === "total_external") {
-      return Math.min(ceilingWeightKg, inventory.barbellWeightKg);
-    }
-    return 0;
-  }
-  if (loadMode === "total_external" && ceilingWeightKg < inventory.barbellWeightKg) {
-    const step = equipmentStepKg(rawWeightKg, loadMode, inventory);
-    const fn = roundMode === "ceil" ? Math.ceil : roundMode === "floor" ? Math.floor : Math.round;
-    const snapped = Math.max(step, fn(rawWeightKg / step) * step);
-    return Math.round(Math.min(ceilingWeightKg, snapped) * 100) / 100;
-  }
-  return Math.min(ceilingWeightKg, roundToEquipment(rawWeightKg, loadMode, inventory, roundMode));
-}
+export {
+  DEFAULT_PHYSIOLOGICAL_REP_CAP,
+  EquipmentStepPolicy,
+  equipmentStepKg,
+  roundDownToEquipment,
+  roundToEquipment,
+  toProgressionInventory,
+  type ProgressionInventory,
+  type RoundMode,
+  type StepUpgradeStrategy,
+};
 
 export interface DDPSetHistory {
   weight: number;
@@ -147,6 +37,8 @@ export interface DDPInput {
   rirMin?: number;
   rirMax?: number;
   loadMode: E1RMLoadMode;
+  bodyMassKg?: number;
+  repCap?: number;
   inventory?: ProgressionInventory;
   /** Явный шаг веса (если нужно переопределить стандартный шаг инвентаря, напр. для теста или кастомных гантелей). */
   stepOverrideKg?: number;
@@ -235,30 +127,44 @@ export class ProgressionEngine {
           ? input.stepOverrideKg
           : equipmentStepKg(prevWeight, input.loadMode, inv);
       const isAssisted = input.loadMode === "assisted_bodyweight";
-      const candidateNextWeight = isAssisted
-        ? input.stepOverrideKg !== undefined
-          ? Math.max(0, Math.round((prevWeight - step) * 100) / 100)
-          : roundToEquipment(Math.max(0, prevWeight - step), input.loadMode, inv, "floor")
-        : input.stepOverrideKg !== undefined
-          ? Math.round((prevWeight + step) * 100) / 100
-          : roundToEquipment(prevWeight + step, input.loadMode, inv, "nearest");
-      const actualStep =
-        !isAssisted && prevWeight > 0 ? Math.max(step, candidateNextWeight - prevWeight) : step;
-      const relJump = !isAssisted && prevWeight > 0 ? actualStep / prevWeight : 0;
-      const repBonus = relJump > 0.25 ? 4 : relJump > 0.125 ? 2 : 0;
-      const effectiveRepMax = repMax + repBonus;
+      const policy = EquipmentStepPolicy.resolve({
+        loadMode: input.loadMode,
+        currentLoadKg: prevWeight,
+        bodyMassKg: input.bodyMassKg,
+        baseRepMin: repMin,
+        baseRepMax: repMax,
+        inventory: inv,
+        stepOverrideKg: input.stepOverrideKg,
+        repCap: input.repCap,
+        requireBodyMass: false,
+        upRoundMode: "nearest",
+      });
+      const candidateNextWeight = policy.candidateLoadKg;
+      const repBonus = policy.repBonus;
+      const effectiveRepMax = policy.effectiveRepMax;
       const prevRir = prev.rir ?? rirMin;
 
       // 1. Цель достигнута чисто -> усложняем нагрузку (для assisted_bodyweight уменьшаем противовес) и возвращаемся к repMin
       if (prev.reps >= effectiveRepMax && prevRir >= rirMin) {
         if (prevWeight > 0) {
+          if (policy.canStepUp && candidateNextWeight !== prevWeight) {
+            return {
+              setIndex,
+              recommendedWeight: candidateNextWeight,
+              recommendedReps: repMin,
+              effectiveRepMax,
+              action: "increase_weight",
+              reasonCode: repBonus > 0 ? "target_met_after_extended_cap" : "target_met",
+            };
+          }
+          // Физический шаг слишком резкий (>50% или триггер > repCap) — не форсируем обвал и не растим повторы до 200
           return {
             setIndex,
-            recommendedWeight: candidateNextWeight,
-            recommendedReps: repMin,
+            recommendedWeight: prevWeight,
+            recommendedReps: effectiveRepMax,
             effectiveRepMax,
-            action: "increase_weight",
-            reasonCode: repBonus > 0 ? "target_met_after_extended_cap" : "target_met",
+            action: "hold_improve_rir",
+            reasonCode: "equipment_jump_too_large_intensify",
           };
         }
         if (input.loadMode === "added_bodyweight") {
@@ -275,14 +181,15 @@ export class ProgressionEngine {
             reasonCode: "target_met",
           };
         }
-        // Собственный вес (или гравитрон уже на 0 кг помощи): добавляем +1 повтор вместо отката к repMin
+        // Собственный вес (или гравитрон уже на 0 кг помощи): добавляем +1 повтор до физиологического капа
+        const cappedNext = Math.min(policy.repCap, prev.reps + 1);
         return {
           setIndex,
           recommendedWeight: 0,
-          recommendedReps: prev.reps + 1,
-          effectiveRepMax: prev.reps + 1,
-          action: "increase_reps",
-          reasonCode: "bodyweight_add_rep",
+          recommendedReps: cappedNext,
+          effectiveRepMax: Math.max(effectiveRepMax, cappedNext),
+          action: cappedNext > prev.reps ? "increase_reps" : "hold_improve_rir",
+          reasonCode: cappedNext > prev.reps ? "bodyweight_add_rep" : "bodyweight_rep_cap_intensify",
         };
       }
 

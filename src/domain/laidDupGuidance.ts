@@ -1,5 +1,7 @@
-import { exerciseById } from "../lib/model";
+import { exerciseById, exerciseForEntry } from "../lib/model";
 import type { SetEntry, WorkoutExercise } from "../lib/types";
+import { EquipmentStepPolicy, type ProgressionInventory } from "./EquipmentStepPolicy";
+import { LaidV2Log } from "./LaidV2Log";
 import {
   LAID_LIFT_LABEL,
   LAID_PLAN_MARK,
@@ -479,17 +481,31 @@ export function buildExerciseSpec(
 }
 
 export function buildAuxProgressionHint(
-  entry: Pick<WorkoutExercise, "exerciseId" | "repMin" | "repMax" | "sets">,
+  entry: Pick<WorkoutExercise, "exerciseId" | "repMin" | "repMax" | "sets"> &
+    Partial<Pick<WorkoutExercise, "catalogRevision" | "externalDefinition" | "bodyMassKg">>,
   previousWorkingSets: readonly SetEntry[],
+  inv?: ProgressionInventory,
 ): LaidAuxProgressionHint | null {
   const done = previousWorkingSets.filter((s) => s.done && !s.warmup && s.reps > 0);
   if (!done.length) return null;
-  const def = exerciseById(entry.exerciseId);
+  const fullEntry: WorkoutExercise = {
+    catalogRevision: 2,
+    ...entry,
+  };
+  const def =
+    entry.catalogRevision !== undefined || entry.externalDefinition
+      ? exerciseForEntry(fullEntry)
+      : exerciseById(entry.exerciseId);
   if (def?.recording.type === "duration") return null;
+  const normalizedEntry: WorkoutExercise = {
+    ...fullEntry,
+    catalogRevision: def?.catalogRevision ?? 2,
+  };
   const targetMin = entry.repMin ?? done[0].reps;
   const targetMax = entry.repMax ?? targetMin;
   const plannedCount = entry.sets.filter((s) => !s.warmup).length || done.length;
-  const anyFailure = done.some((s) => s.rir === 0);
+  const rirs = done.map((s) => LaidV2Log.effectiveRir(s));
+  const anyFailure = rirs.some((r) => r === 0);
   const anyMissed = done.some((s) => s.reps < targetMin);
   if (anyFailure || anyMissed) {
     return {
@@ -501,29 +517,64 @@ export function buildAuxProgressionHint(
     };
   }
   const allHitMax = done.length >= plannedCount && done.every((s) => s.reps >= targetMax);
-  const allHaveReserve = done.every((s) => s.rir !== null && s.rir >= 2);
-  const topWeight = done[0].weight;
-  const sameWeight = done.every((s) => s.weight === topWeight);
+  const allHaveReserve = rirs.every((r) => r !== null && r >= 2);
+  const topWeight = LaidV2Log.load(normalizedEntry, done[0]);
+  const sameWeight = done.every((s) => LaidV2Log.load(normalizedEntry, s) === topWeight);
   if (allHitMax && allHaveReserve) {
+    const loadMode = def?.recording.loadMode;
+    const isAssisted = loadMode === "assisted_bodyweight";
     const canAddWeight =
       topWeight > 0 &&
       sameWeight &&
-      def?.recording.loadMode !== "bodyweight" &&
-      def?.recording.loadMode !== "assisted_bodyweight";
-    const relativeJump = canAddWeight ? 2.5 / topWeight : 1;
-    if (canAddWeight && relativeJump <= 0.12) {
-      const nextKg = Math.round((topWeight + 2.5) * 10) / 10;
+      loadMode !== undefined &&
+      loadMode !== "bodyweight" &&
+      loadMode !== "legacy_unspecified";
+    if (canAddWeight) {
+      const policy = EquipmentStepPolicy.resolve({
+        loadMode,
+        currentLoadKg: topWeight,
+        bodyMassKg: normalizedEntry.bodyMassKg,
+        baseRepMin: targetMin,
+        baseRepMax: targetMax,
+        inventory: inv,
+        ...(inv ? {} : { stepOverrideKg: 2.5 }),
+        repCap: EquipmentStepPolicy.repCapForExercise(def),
+        requireBodyMass: Boolean(inv),
+        upRoundMode: "ceil",
+      });
+      const candidate = policy.candidateLoadKg;
+      const extendedReady = done.every((s) => s.reps >= policy.effectiveRepMax);
+      const jumpKg = Math.round(Math.abs(candidate - topWeight) * 100) / 100;
+      const movedHarder = isAssisted ? candidate < topWeight : candidate > topWeight;
+      if (policy.canStepUp && movedHarder && extendedReady) {
+        return {
+          kind: "raise_weight",
+          title: isAssisted
+            ? `Снизь помощь до ${formatKg(candidate)} кг`
+            : `Готово к шагу +${formatKg(jumpKg)} кг → ${formatKg(candidate)} кг`,
+          detail: isAssisted
+            ? `Все подходы прошлого раза дошли до ${done[0].reps} повт. с запасом RIR ≥ 2 — можно уменьшить противовес.`
+            : `Все подходы прошлого раза дошли до ${done[0].reps} повт. с запасом RIR ≥ 2 — можно поднять рабочий вес.`,
+          suggestedWeightKg: candidate,
+        };
+      }
+      if (policy.strategy === "intensify_or_swap" && extendedReady) {
+        return {
+          kind: "add_reps",
+          title: `Потолок ${policy.effectiveRepMax} повт. взят — усложни вариант`,
+          detail: `Шаг ${isAssisted ? "−" : "+"}${formatKg(jumpKg || 2.5)} кг слишком резкий (+${Math.round(policy.relJumpPm / 10)} %). Используй микрошаг, замедленную эксцентрику 3 с или вариант на блоке.`,
+        };
+      }
       return {
-        kind: "raise_weight",
-        title: `Готово к шагу +2,5 кг → ${formatKg(nextKg)} кг`,
-        detail: `Все подходы прошлого раза дошли до ${targetMax} повт. с запасом RIR ≥ 2 — можно поднять рабочий вес.`,
-        suggestedWeightKg: nextKg,
+        kind: "add_reps",
+        title: "Добавь +1–2 повторения (или малый шаг веса)",
+        detail: `Все подходы сделаны на ${targetMax} повт. с RIR ≥ 2 — шаг ${isAssisted ? "−" : "+"}${formatKg(jumpKg || 2.5)} кг великоват, поэтому добери повторения до ${policy.effectiveRepMax} или возьми меньший шаг.`,
       };
     }
     return {
       kind: "add_reps",
       title: "Добавь +1–2 повторения (или малый шаг веса)",
-      detail: `Все подходы сделаны на ${targetMax} повт. с RIR ≥ 2 — шаг +2,5 кг великоват (>12 %), поэтому добавь 1–2 повт. или возьми шаг +1 кг.`,
+      detail: `Все подходы сделаны на ${targetMax} повт. с RIR ≥ 2 — добавь 1–2 повторения или усложни вариант.`,
     };
   }
   return null;

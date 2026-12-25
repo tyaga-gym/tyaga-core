@@ -540,24 +540,38 @@ export class BiomechanicsEngine {
       }
     }
 
-    const pullHasAxialHinge = cycle
-      .filter((r) => {
-        const d = LaidDupPlan.periodizationOf(r)?.day;
-        return d ? pullDays.has(d) : false;
-      })
-      .some((r) =>
-        r.exercises.some((e) => {
-          const def = exerciseForEntry(e) ?? exerciseById(e.exerciseId);
-          return this.loadClass(def) === "axial_compound" && def?.familyId === "hip-hinge";
-        }),
-      );
+    const axialHingeDays = new Set(
+      cycle
+        .filter((r) => {
+          const d = LaidDupPlan.periodizationOf(r)?.day;
+          return d ? pullDays.has(d) : false;
+        })
+        .filter((r) =>
+          r.exercises.some((e) => {
+            const def = exerciseForEntry(e) ?? exerciseById(e.exerciseId);
+            return this.loadClass(def) === "axial_compound" && def?.familyId === "hip-hinge";
+          }),
+        )
+        .map((r) => LaidDupPlan.periodizationOf(r)!.day),
+    );
 
-    if (pullBeforeLegsPairs.length > 0 && pullHasAxialHinge) {
+    const axialPullBeforeLegsPairs: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const cur = slots[i];
+      const next = slots[(i + 1) % 7];
+      if (cur && next && pullDays.has(cur) && legDays.has(next) && axialHingeDays.has(cur)) {
+        axialPullBeforeLegsPairs.push(
+          `${LaidDupPlan.SHORT[cur]} (${dayNames[i]}) → ${LaidDupPlan.SHORT[next]} (${dayNames[(i + 1) % 7]})`,
+        );
+      }
+    }
+
+    if (axialPullBeforeLegsPairs.length > 0) {
       topSetFeedback.push({
         id: "laid-pull-before-legs",
         severity: "info",
         title: "Тяга сразу перед ногами",
-        detail: `${pullBeforeLegsPairs.join(", ")}: тяговые движения с осевой нагрузкой грузят поясницу и бицепс бедра за день до приседа. Если спина не успевает остывать — выбери ритм 3+1+3 или переставь дни.`,
+        detail: `${axialPullBeforeLegsPairs.join(", ")}: тяговые движения с осевой нагрузкой грузят поясницу и бицепс бедра за день до приседа. Если спина не успевает остывать — выбери ритм 3+1+3 или переставь дни.`,
       });
     }
 

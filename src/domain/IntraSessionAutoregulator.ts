@@ -149,6 +149,38 @@ export class IntraSessionAutoregulator {
     };
   }
 
+  /**
+   * Бескорневая целочисленная классификация статуса внутритренировочной авторегуляции
+   * (`10 * dev100^2` против `base100^2 * max(10, targetReps)`).
+   * Побитово совпадает с `intraStatusAndStopSet` в `PeriodizationSpec.lean` без `Math.sqrt`.
+   */
+  static classifyStatus(
+    remainingSetsCount: number,
+    targetReps: number,
+    dev100: number,
+  ): { status: IntraSessionAdjustment["status"]; shouldNotify: boolean; dropLastSet: boolean } {
+    if (remainingSetsCount <= 0) {
+      return { status: "deadzone", shouldNotify: false, dropLastSet: false };
+    }
+    const scaleNum = Math.max(10, Math.round(targetReps));
+    const lhs = 10 * dev100 * dev100;
+    const highCutSq = 250 * 250 * scaleNum;
+    const lowCutSq = 100 * 100 * scaleNum;
+    if (dev100 >= 0) {
+      if (lhs >= highCutSq) {
+        return { status: "high_performance", shouldNotify: true, dropLastSet: false };
+      }
+      return { status: "deadzone", shouldNotify: false, dropLastSet: false };
+    }
+    if (lhs <= lowCutSq) {
+      return { status: "deadzone", shouldNotify: false, dropLastSet: false };
+    }
+    if (lhs >= highCutSq) {
+      return { status: "severe_drop", shouldNotify: true, dropLastSet: remainingSetsCount >= 2 };
+    }
+    return { status: "fatigued", shouldNotify: true, dropLastSet: false };
+  }
+
   /** 2. Автокоррекция оставшихся подходов после выполнения 1-го рабочего или топ-сета. */
   static evaluate(input: IntraSessionInput): IntraSessionAdjustment {
     const inv = input.inventory ?? toProgressionInventory();
@@ -159,29 +191,17 @@ export class IntraSessionAutoregulator {
         ? Math.min(input.targetRIR, 0.5)
         : input.actualRIR;
     const deltaRir = (effectiveRir ?? input.targetRIR) - input.targetRIR;
-    const deviation = Math.round((deltaReps + deltaRir) * 100) / 100;
+    const dev100 = Math.round((deltaReps + deltaRir) * 100);
+    const deviation = dev100 / 100;
 
-    // Если оставшихся подходов нет — тишина
-    if (input.remainingSetsCount <= 0) {
-      return {
-        shouldNotify: false,
-        status: "deadzone",
-        deviation,
-        adjustedWeight: input.plannedWeight,
-        loadDropPct: 0,
-        repCap: null,
-        dropLastSet: false,
-        messageShort: "",
-      };
-    }
+    // Бескорневая целочисленная проверка мёртвой зоны и Stop-Set
+    const classified = IntraSessionAutoregulator.classifyStatus(
+      input.remainingSetsCount,
+      input.targetReps,
+      dev100,
+    );
 
-    // Пороги масштабируются на многоповторке (>10 повт.), сохраняя [-1.0 .. +2.5) на базе
-    const repScale = input.targetReps > 10 ? Math.sqrt(input.targetReps / 10) : 1;
-    const deadLow = -1.0 * repScale;
-    const deadHigh = 2.5 * repScale;
-    const severeCut = -2.5 * repScale;
-
-    if (deviation >= deadLow && deviation < deadHigh) {
+    if (classified.status === "deadzone") {
       return {
         shouldNotify: false,
         status: "deadzone",
@@ -198,8 +218,8 @@ export class IntraSessionAutoregulator {
     const isAssisted = loadMode === "assisted_bodyweight";
     const hasBw = isAssisted && input.bodyMassKg !== undefined && Number.isFinite(input.bodyMassKg) && input.bodyMassKg > 0;
 
-    // High Performance: deviation >= deadHigh (+2.5 * repScale)
-    if (deviation >= deadHigh) {
+    // High Performance: dev >= +2.5 * sqrt(max(10, targetReps) / 10)
+    if (classified.status === "high_performance") {
       if (isAssisted) {
         const net = hasBw ? Math.max(0, input.bodyMassKg! - input.plannedWeight) : 0;
         const rawTarget = hasBw ? Math.max(0, input.bodyMassKg! - net * 1.025) : Math.max(0, input.plannedWeight - step);
@@ -251,8 +271,8 @@ export class IntraSessionAutoregulator {
         step,
       );
 
-    // Критическая просадка: deviation <= severeCut (-2.5 * repScale)
-    if (deviation <= severeCut) {
+    // Критическая просадка: dev <= -2.5 * sqrt(max(10, targetReps) / 10)
+    if (classified.status === "severe_drop") {
       const pct = input.isCompoundAxial ? -0.1 : -0.075;
       let nextWeight = isAssisted
         ? assistedDropTarget(pct)
@@ -268,7 +288,7 @@ export class IntraSessionAutoregulator {
       }
 
       // Stop-Set Rule: убираем последний подход только если останется минимум 1 оставшийся (итого ≥2 рабочих с уже сделанным)
-      const dropLastSet = input.remainingSetsCount >= 2;
+      const dropLastSet = classified.dropLastSet;
       const setsAfterDrop = dropLastSet ? input.remainingSetsCount - 1 : input.remainingSetsCount;
       const pctLabel = Math.round(Math.abs(pct) * 100);
       const dropText = dropLastSet ? ` и убрать 1 подход (останется ${setsAfterDrop})` : "";

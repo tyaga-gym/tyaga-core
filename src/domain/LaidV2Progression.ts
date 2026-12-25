@@ -1,9 +1,18 @@
 import { daysBetween } from "../lib/calendar";
 import { exerciseForEntry } from "../lib/catalog";
 import type { LaidDay, LaidMaxes, RoutinePeriodization, SetEntry, V2SetPlan, Workout, WorkoutExercise } from "../lib/types";
+import {
+  EquipmentStepPolicy,
+  equipmentStepKg,
+  roundDownToEquipment,
+  roundToEquipment,
+  toProgressionInventory,
+  type ProgressionInventory,
+  type StepUpgradeStrategy,
+} from "./EquipmentStepPolicy";
+import { IntraSessionAutoregulator } from "./IntraSessionAutoregulator";
 import { LaidV2Log } from "./LaidV2Log";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
-import { equipmentStepKg, roundDownToEquipment, roundToEquipment, type ProgressionInventory } from "./ProgressionEngine";
 
 export const V2_LIFT_BY_SLOT: Partial<Record<LaidDay, keyof LaidMaxes>> = { legs1: "squat", legs2: "squat", push1: "bench", push2: "ohp", pull1: "deadlift" };
 const WINDOW_DAYS = 28;
@@ -30,11 +39,17 @@ export class LaidV2Progression {
 
   static loadComparable(entry: WorkoutExercise, set: SetEntry): boolean {
     const target = LaidV2Log.target(set);
-    if (!target || set.laidV2?.plan?.context !== LaidV2Log.context(entry, set)) return false;
+    const plan = set.laidV2?.plan;
+    if (!target || plan?.context !== LaidV2Log.context(entry, set)) return false;
     const actual = LaidV2Log.load(entry, set);
     if (actual === target.loadKg) return true;
-    // Bodyweight variations and large deviations require their own comparison, not the rep delta.
     const mode = exerciseForEntry(entry)?.recording.loadMode;
+    // Initial Week-1 non-percentage sets have loadKg=0 ("pick a weight"); once a real load > 0 is entered, treat it as comparable.
+    if (target.loadKg === 0 && plan.tmKg === undefined && actual > 0) {
+      return mode === "total_external" || mode === "per_implement" || mode === "machine_stack" ||
+        mode === "added_bodyweight" || mode === "assisted_bodyweight";
+    }
+    // Bodyweight variations and large deviations require their own comparison, not the rep delta.
     return (mode === "total_external" || mode === "per_implement" || mode === "machine_stack") &&
       target.loadKg > 0 && Math.abs(actual - target.loadKg) <= target.loadKg * 0.05;
   }
@@ -162,9 +177,24 @@ export class LaidV2Progression {
       ? { pair, improvedOver: [priorA, priorB] } : { pair };
   }
 
+  private static dedupeWorkouts(workouts: readonly Workout[]): Workout[] {
+    const unique = new Map<string, Workout>();
+    for (const w of workouts) {
+      const prev = unique.get(w.id);
+      if (
+        !prev ||
+        (w.revision ?? 0) > (prev.revision ?? 0) ||
+        ((w.revision ?? 0) === (prev.revision ?? 0) && (w.updatedAt ?? "") > (prev.updatedAt ?? ""))
+      ) {
+        unique.set(w.id, w);
+      }
+    }
+    return [...unique.values()];
+  }
+
   static lastSlotSets(workouts: readonly Workout[], reference: WorkoutExercise, cycleId: string, slot: LaidDay, scheduledDate: string, today: string): SetEntry[] {
     const key = LaidV2Log.context(reference);
-    const relevant = workouts.filter((w) => w.date <= today && (w.programDate ?? w.date) < scheduledDate && this.regular(w))
+    const relevant = this.dedupeWorkouts(workouts).filter((w) => w.date <= today && (w.programDate ?? w.date) < scheduledDate && this.regular(w))
       .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || b.id.localeCompare(a.id));
     for (const w of relevant) {
       const e = w.exercises.find((e) => e.exerciseId === reference.exerciseId && LaidV2Log.context(e) === key);
@@ -180,7 +210,52 @@ export class LaidV2Progression {
 
   static upgradeAllowed(entry: WorkoutExercise, set: SetEntry): boolean {
     const rir = LaidV2Log.actualRir(set);
-    return set.laidV2?.plan?.mode === "normal" && !set.laidV2.suppressed && LaidV2Log.trustedRest(set) && this.loadComparable(entry, set) && rir !== null && rir >= Math.max(1, (LaidV2Log.target(set)?.rir ?? 2) - 0.5) && rir <= 3;
+    return set.laidV2?.plan?.mode === "normal" && !set.laidV2.suppressed && LaidV2Log.trustedRest(set) &&
+      this.loadComparable(entry, set) && rir !== null && rir >= Math.max(1, (LaidV2Log.target(set)?.rir ?? 2) - 0.5);
+  }
+
+  static stepExtension(
+    entry: WorkoutExercise,
+    current: number,
+    inv: ProgressionInventory,
+    options?: { baseRepMin?: number; baseRepMax?: number },
+  ): {
+    candidate: number;
+    relJump: number;
+    relJumpPm: number;
+    repBonus: number;
+    effectiveRepMax: number;
+    repCap: number;
+    maxJumpRatio: number;
+    strategy: StepUpgradeStrategy;
+    canStepUp: boolean;
+  } {
+    const def = exerciseForEntry(entry);
+    const mode = def?.recording.loadMode ?? "legacy_unspecified";
+    const baseRepMin = options?.baseRepMin ?? entry.repMin ?? 8;
+    const baseRepMax = options?.baseRepMax ?? entry.repMax ?? Math.max(baseRepMin, 12);
+    const policy = EquipmentStepPolicy.resolve({
+      loadMode: mode,
+      currentLoadKg: current,
+      bodyMassKg: entry.bodyMassKg,
+      baseRepMin,
+      baseRepMax,
+      inventory: inv,
+      repCap: EquipmentStepPolicy.repCapForExercise(def),
+      requireBodyMass: true,
+      upRoundMode: "ceil",
+    });
+    return {
+      candidate: policy.candidateLoadKg,
+      relJump: policy.relJump,
+      relJumpPm: policy.relJumpPm,
+      repBonus: policy.repBonus,
+      effectiveRepMax: policy.effectiveRepMax,
+      repCap: policy.repCap,
+      maxJumpRatio: policy.maxJumpRatio,
+      strategy: policy.strategy,
+      canStepUp: policy.canStepUp,
+    };
   }
 
   static comfortLoad(entry: WorkoutExercise, set: SetEntry, fraction: number, inv: ProgressionInventory): number {
@@ -196,7 +271,7 @@ export class LaidV2Progression {
     return load > 0 ? roundDownToEquipment(load * fraction, load, mode, inv) : load;
   }
 
-  static nextLoad(entry: WorkoutExercise, current: number, inv: ProgressionInventory, up: boolean): number {
+  static nextLoad(entry: WorkoutExercise, current: number, inv: ProgressionInventory, up: boolean, maxJumpRatio = 0.1): number {
     const mode = exerciseForEntry(entry)?.recording.loadMode;
     if (!mode || mode === "bodyweight" || mode === "legacy_unspecified") return current;
     const invert = mode === "assisted_bodyweight";
@@ -210,22 +285,164 @@ export class LaidV2Progression {
     const baseline = invert || mode === "added_bodyweight"
       ? (entry.bodyMassKg === undefined ? 0 : entry.bodyMassKg + (invert ? -current : current))
       : current;
-    return baseline > 0 && Math.abs(next - current) / baseline <= 0.1 + 1e-9 ? next : current;
+    return baseline > 0 && Math.abs(next - current) / baseline <= maxJumpRatio + 1e-9 ? next : current;
   }
 
-  static waveLoad(entry: WorkoutExercise, set: SetEntry, reps: number, inv: ProgressionInventory): number | undefined {
+  /**
+   * Кусочно-рациональный коэффициент `PW_45` в десятых долях повторений (`r10 = reps * 10`).
+   * До 10 повт. совпадает с Эпли (`900 + 3*r10`), выше 10 повт. демпфирует наклон (`1000 + 2*r10`),
+   * непрерывно стыкуясь в точке `r10 = 100` (`1200`). Совпадает 1-в-1 с `pw45Factor10` в Lean 4.
+   */
+  static pw45Factor10(r10: number): number {
+    const clean = Math.max(0, Math.trunc(r10));
+    return clean <= 100 ? 900 + 3 * clean : 1000 + 2 * clean;
+  }
+
+  /**
+   * Чистый целочисленный расчёт волнового веса (сантиграммы `kg * 100`) без float64-дрейфа.
+   * Совпадает побитово с `waveLoadSpec` в `PeriodizationSpec.lean`.
+   */
+  static waveLoadIntegerCg(params: {
+    prevCg: number;
+    prevReps: number;
+    rir10: number;
+    targetReps: number;
+    targetRir10: number;
+    stepCg: number;
+    minLoadCg: number;
+  }): { clampedNum: number; clampedDen: number; snappedCg: number } {
+    const prevCg = Math.max(0, Math.trunc(params.prevCg));
+    const stepCg = Math.max(1, Math.trunc(params.stepCg));
+    const minLoadCg = Math.max(0, Math.trunc(params.minLoadCg));
+    const rir10 = Math.max(0, Math.trunc(params.rir10));
+    const reserve10 = Math.min(rir10, 40);
+    const effPrev10 = Math.min(220, Math.max(0, Math.trunc(params.prevReps)) * 10 + reserve10);
+    const effTarg10 = Math.max(10, Math.max(0, Math.trunc(params.targetReps)) * 10 + Math.max(0, Math.trunc(params.targetRir10)));
+
+    let num = LaidV2Progression.pw45Factor10(effPrev10);
+    const den = LaidV2Progression.pw45Factor10(effTarg10);
+    if (rir10 === 0 && num > den) {
+      num = den;
+    }
+
+    // Exact cross-multiplied clamp into [18/25, 5/4] = [0.72, 1.25]
+    let clampedNum = num;
+    let clampedDen = den;
+    if (25 * num < 18 * den) {
+      clampedNum = 18;
+      clampedDen = 25;
+    } else if (4 * num > 5 * den) {
+      clampedNum = 5;
+      clampedDen = 4;
+    }
+
+    const k = Math.floor((prevCg * clampedNum) / (clampedDen * stepCg));
+    const floorCg = k * stepCg;
+    const minBounded = minLoadCg > 0 && floorCg < minLoadCg ? minLoadCg : floorCg;
+    // Never climb above the bounded target due to minLoadCg (e.g. sub-barbell EZ-bar weights)
+    const snappedCg =
+      minBounded * clampedDen <= prevCg * clampedNum && 25 * minBounded >= 18 * prevCg
+        ? minBounded
+        : floorCg >= 0 && 25 * floorCg >= 18 * prevCg && floorCg * clampedDen <= prevCg * clampedNum
+          ? floorCg
+          : prevCg;
+    return { clampedNum, clampedDen, snappedCg };
+  }
+
+  static waveLoad(
+    entry: WorkoutExercise,
+    set: SetEntry,
+    reps: number,
+    inv: ProgressionInventory,
+    targetRirOverride?: number,
+  ): number | undefined {
     const mode = exerciseForEntry(entry)?.recording.loadMode;
     if (!mode || !["total_external", "per_implement", "machine_stack"].includes(mode)) return;
     const prev = LaidV2Log.load(entry, set);
     const rir = LaidV2Log.actualRir(set);
-    if (!(prev > 0) || rir === null || rir > 3 || set.reps + rir > 15 || !LaidV2Log.trustedRest(set) || !this.loadComparable(entry, set)) return;
-    const raw = OneRepMaxFormulas.epley(prev, set.reps + rir) / (1 + (reps + 2) / 30);
-    const bounded = Math.max(prev * 0.8, Math.min(prev * 1.2, rir === 0 ? Math.min(prev, raw) : raw));
-    const result = roundToEquipment(bounded, mode, inv, "floor");
-    return result >= prev * 0.8 && result <= bounded + 1e-9 ? result : prev;
+    if (!(prev > 0) || rir === null || set.reps <= 0 || set.reps > 40 || !LaidV2Log.trustedRest(set) || !this.loadComparable(entry, set)) return;
+
+    const prevCg = Math.round(prev * 100);
+    const rir10 = Math.max(0, Math.round(rir * 10));
+    const targetRir = targetRirOverride ?? LaidV2Log.target(set)?.rir ?? 2;
+    const targetRir10 = Math.max(0, Math.round(targetRir * 10));
+
+    const reserve10 = Math.min(rir10, 40);
+    const effPrev10 = Math.min(220, Math.trunc(set.reps) * 10 + reserve10);
+    const effTarg10 = Math.max(10, Math.trunc(reps) * 10 + targetRir10);
+    let num = LaidV2Progression.pw45Factor10(effPrev10);
+    const den = LaidV2Progression.pw45Factor10(effTarg10);
+    if (rir10 === 0 && num > den) num = den;
+
+    let clampedNum = num;
+    let clampedDen = den;
+    if (25 * num < 18 * den) {
+      clampedNum = 18;
+      clampedDen = 25;
+    } else if (4 * num > 5 * den) {
+      clampedNum = 5;
+      clampedDen = 4;
+    }
+
+    let resultCg = prevCg;
+    if (mode === "per_implement" && inv.dumbbellStepsKg?.length) {
+      const rackCg = [...inv.dumbbellStepsKg].map((v) => Math.round(v * 100)).sort((a, b) => a - b);
+      let bestCg = rackCg[0];
+      for (let i = rackCg.length - 1; i >= 0; i--) {
+        if (rackCg[i] * clampedDen <= prevCg * clampedNum) {
+          bestCg = rackCg[i];
+          break;
+        }
+      }
+      if (25 * bestCg >= 18 * prevCg && bestCg * clampedDen <= prevCg * clampedNum) {
+        resultCg = bestCg;
+      }
+    } else {
+      const approxTargetKg = (prevCg * clampedNum) / (clampedDen * 100);
+      const stepCg = Math.max(50, Math.round(equipmentStepKg(approxTargetKg, mode, inv) * 100));
+      const minLoadCg =
+        mode === "total_external" && prevCg >= Math.round(inv.barbellWeightKg * 100)
+          ? Math.round(inv.barbellWeightKg * 100)
+          : stepCg;
+      resultCg = LaidV2Progression.waveLoadIntegerCg({
+        prevCg,
+        prevReps: set.reps,
+        rir10,
+        targetReps: reps,
+        targetRir10,
+        stepCg,
+        minLoadCg,
+      }).snappedCg;
+    }
+
+    // If flooring left weight unchanged despite >= +12.5% bounded increase and clean RIR >= 1, step up once within +25%
+    if (resultCg === prevCg && rir10 >= 10 && 8 * clampedNum >= 9 * clampedDen) {
+      const stepped = this.nextLoad(entry, prev, inv, true, 0.25);
+      const steppedCg = Math.round(stepped * 100);
+      if (steppedCg > prevCg && 4 * steppedCg <= 5 * prevCg) {
+        return stepped;
+      }
+    }
+    return resultCg / 100;
   }
 
-  static restAdvice(entry: WorkoutExercise, set: SetEntry, next: SetEntry): { text: string; rest?: number; decrease?: true } | null {
+  /**
+   * 5-состоячная машина отдыха для внутритренировочной авторегуляции:
+   * различает 1-й рабочий подход (`first_set`, где межсетовой паузы ещё не было)
+   * от пропущенного таймера на подходах >= 2 (`unknown`).
+   */
+  static restState(set: SetEntry): "first_set" | "normal" | "short" | "long" | "unknown" {
+    const rest = LaidV2Log.restClass(set);
+    if (rest !== "unknown") return rest;
+    return set.laidV2?.plan?.index === 0 ? "first_set" : "unknown";
+  }
+
+  static restAdvice(
+    entry: WorkoutExercise,
+    set: SetEntry,
+    next: SetEntry,
+    inv: ProgressionInventory = toProgressionInventory(),
+  ): { text: string; rest?: number; decrease?: true; increase?: number; targetReps?: number } | null {
     const p = set.laidV2?.plan;
     const t = LaidV2Log.target(set), n = LaidV2Log.target(next);
     if (!p || !t || !n || !LaidV2Log.working(entry, set) || p.mode === "deload" || set.laidV2?.suppressed ||
@@ -234,24 +451,66 @@ export class LaidV2Progression {
       p.context !== next.laidV2?.plan?.context || p.context !== LaidV2Log.context(entry, next)) return null;
     const rir = LaidV2Log.actualRir(set);
     const weak = set.reps < t.min || rir === 0;
-    const rest = LaidV2Log.restClass(set);
-    if (weak && rest === "short") {
+    const state = LaidV2Progression.restState(set);
+    if (weak && state === "short") {
       const restSeconds = Math.min(600, n.restSeconds + (rir === 0 ? 60 : 0));
       return { text: rir === 0
         ? "Короткая пауза и ни одного повтора в запасе. Добавь минуту к следующему отдыху или облегчи подход."
         : "Пауза была короткой. Сначала отдохни по плану, вес пока оставь.", rest: restSeconds };
     }
-    if (weak && rir !== null && rest === "normal" && p.index < 2 && this.loadComparable(entry, set)) {
+    if (weak && rir !== null && state === "normal" && p.index < 2 && this.loadComparable(entry, set)) {
       return { text: rir === 0 ? "Запаса не осталось. Можно облегчить следующий подход, не меняя ТМ."
         : "Повторов меньше плана при обычной паузе. Можно облегчить следующий подход.", decrease: true };
     }
     if (rir === 0) return { text: "Запаса не осталось. Не прибавляй вес; остановись раньше в следующем подходе." };
     if (weak && rir === null) return { text: "Повторов меньше плана. Укажи запас, чтобы отличить недобор от отказа." };
-    if (set.reps >= t.max && rest === "long" && LaidV2Log.usableTopRest(set) && rir !== null) {
+    if (set.reps >= t.max && state === "long" && LaidV2Log.usableTopRest(set) && rir !== null) {
       return { text: "Пауза была длиннее плана. Топ-сет можно учесть при проверке ТМ, но не как пример обычной паузы." };
     }
-    if (set.reps >= t.max && (rest === "long" || rir === null)) return { text: rest === "long" ? "Пауза была длиннее плана. Подтверди результат при обычном отдыхе." : "Укажи фактический запас, чтобы сравнить с планом." };
-    if (set.reps >= t.max && rir !== null && rir >= t.rir && rest === "normal" && this.loadComparable(entry, set)) return { text: "Подход выполнен с запасом. Остальные — по плану; результат учтётся при следующем расчёте." };
+    if (set.reps >= t.max && (state === "long" || rir === null)) return { text: state === "long" ? "Пауза была длиннее плана. Подтверди результат при обычном отдыхе." : "Укажи фактический запас, чтобы сравнить с планом." };
+
+    if (p.tmKg === undefined && state !== "short" && state !== "long" && rir !== null && rir >= 2) {
+      const def = exerciseForEntry(entry);
+      const repCap = Math.max(t.max, EquipmentStepPolicy.repCapForExercise(def));
+      const dev100 = Math.round((set.reps - t.max + (rir - t.rir)) * 100);
+      const intraStatus = IntraSessionAutoregulator.classifyStatus(1, Math.max(10, t.max), dev100).status;
+      const strongUnderload =
+        (set.reps >= t.max + 3 && rir >= t.rir + 1) ||
+        (set.reps >= t.max && rir >= 4) ||
+        (intraStatus === "high_performance" && set.reps >= t.max);
+      const cappedTargetReps = Math.min(repCap, set.reps);
+
+      if (state === "first_set" && strongUnderload) {
+        const currentLoad = LaidV2Log.load(entry, set);
+        const nextKg = currentLoad > 0 ? this.nextLoad(entry, currentLoad, inv, true, 0.15) : currentLoad;
+        if (nextKg !== currentLoad) {
+          return { text: "Первый подход выполнен заметно легче плана. Можно скорректировать вес на следующий подход.", increase: nextKg };
+        }
+        if (cappedTargetReps > n.reps) {
+          return { text: `Подход выполнен с хорошим запасом. На следующий подход можно целиться в ${cappedTargetReps} повт.`, targetReps: cappedTargetReps };
+        }
+      } else if (state === "normal" && strongUnderload) {
+        const currentLoad = LaidV2Log.load(entry, set);
+        const nextKg = currentLoad > 0 ? this.nextLoad(entry, currentLoad, inv, true, 0.15) : currentLoad;
+        if (nextKg !== currentLoad) {
+          return { text: "Подход выполнен заметно легче плана при обычной паузе. Можно изменить вес на следующий подход.", increase: nextKg };
+        }
+        if (cappedTargetReps > n.reps) {
+          return { text: `Подход выполнен с хорошим запасом. На следующий подход можно целиться в ${cappedTargetReps} повт.`, targetReps: cappedTargetReps };
+        }
+      } else if (state === "unknown" && strongUnderload) {
+        // На подходах >= 2 без замеренной паузы никогда не предлагаем автокнопку повышения веса:
+        // без таймера легко спутать недоотдых или 8-минутную паузу с лёгким весом.
+        const currentLoad = LaidV2Log.load(entry, set);
+        const softKg = currentLoad > 0 ? this.nextLoad(entry, currentLoad, inv, true, 0.125) : currentLoad;
+        const stepHint = softKg !== currentLoad ? ` Ориентир шага — ${softKg} кг.` : "";
+        return {
+          text: `Подход выполнен с большим запасом, но пауза не замерена — запусти таймер для точной авторегуляции.${stepHint}`,
+          ...(cappedTargetReps > n.reps ? { targetReps: cappedTargetReps } : {}),
+        };
+      }
+    }
+    if (set.reps >= t.max && rir !== null && rir >= t.rir && state === "normal" && this.loadComparable(entry, set)) return { text: "Подход выполнен с запасом. Остальные — по плану; результат учтётся при следующем расчёте." };
     return null;
   }
 }

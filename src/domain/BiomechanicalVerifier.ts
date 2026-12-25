@@ -120,7 +120,8 @@ export class BiomechanicalVerifier {
         (gastroc && (gastroc.role !== "stabilizer" || gastroc.weight > 0)) ||
         !soleus ||
         soleus.role !== "primary" ||
-        regions.calves_gastroc !== undefined
+        regions.calves_gastroc !== undefined ||
+        regions.calves_soleus === undefined
       ) {
         violations.push({
           code: "INV-05_GASTROC_ACTIVE_INSUFFICIENCY",

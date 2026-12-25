@@ -5,7 +5,13 @@ import { LaidV2Progression } from "./LaidV2Progression";
 import { LAID_V2_WAVE_RIR } from "./laidDupData";
 import { DeloadEngine } from "./DeloadEngine";
 import { GymInventoryStore } from "./GymInventory";
-import { ProgressionEngine, toProgressionInventory, type DetrainingPlan, type ProgressionInventory } from "./ProgressionEngine";
+import {
+  EquipmentStepPolicy,
+  ProgressionEngine,
+  toProgressionInventory,
+  type DetrainingPlan,
+  type ProgressionInventory,
+} from "./ProgressionEngine";
 import { WorkoutReference } from "./WorkoutReference";
 import { LaidDupPlan, type LaidDayPlan } from "./LaidDupPlan";
 import {
@@ -272,8 +278,10 @@ export class TrainingProgram {
             ["normal", "calibration"].includes(s.laidV2.plan.mode)))) ?? [];
         const plannedCount = plan.sets.filter((s) => !s.warmup).length;
         const progressive = definition.catalogRevision !== 1;
+        // DUP v2 управляет прогрессией полностью в `withLaid` (`adaptV2AuxSets`) — изолируем его от до-`withLaid` DDP-прохода.
         const canIncrease =
           !deload &&
+          !v2 &&
           r.progression === "double" &&
           progressive &&
           definition.recording.e1rmEligible &&
@@ -281,27 +289,48 @@ export class TrainingProgram {
           work.length > 0 &&
           work.every((s) => s.reps >= range.max && s.weight > 0) &&
           work.every((s) => s.weight === work[0].weight);
-        // Equipment-aware DDP guardrail: если минимальный шаг веса > 12% от текущего веса (например, махи гантелями 10 → 12.5 кг = +25%),
-        // не форсируем резкий скачок — предлагаем сперва добавить повторения с тем же весом.
-        const relativeJump = canIncrease && work[0].weight > 0 ? r.incrementKg / work[0].weight : 0;
-        const jumpTooLarge = canIncrease && relativeJump > 0.12;
-        const shouldRaiseWeight = canIncrease && !jumpTooLarge;
+        // Единая политика шага инвентаря (`EquipmentStepPolicy`) вместо дублирования порогов в TrainingProgram.
+        const stepPolicy = canIncrease
+          ? EquipmentStepPolicy.resolve({
+              loadMode: definition.recording.loadMode,
+              currentLoadKg: work[0].weight,
+              bodyMassKg: options?.bodyMassKg,
+              baseRepMin: range.min,
+              baseRepMax: range.max,
+              stepOverrideKg: r.incrementKg,
+              repCap: EquipmentStepPolicy.repCapForExercise(definition),
+              requireBodyMass: false,
+            })
+          : null;
+        const relativeJump = stepPolicy?.relJump ?? 0;
+        const extendedMet =
+          canIncrease &&
+          stepPolicy !== null &&
+          stepPolicy.canStepUp &&
+          work.every((s) => s.reps >= stepPolicy.effectiveRepMax);
+        const jumpTooLarge = canIncrease && !extendedMet;
+        const shouldRaiseWeight = canIncrease && extendedMet;
         let index = 0;
         const sets = deload && cycle ? this.deloadSets(plan, cycle) : plan.sets;
         return [normalizeWorkoutEntry({
           ...structuredClone(plan),
           ...(v2 && options?.bodyMassKg !== undefined && ["bodyweight", "added_bodyweight", "assisted_bodyweight"].includes(definition.recording.loadMode) ? { bodyMassKg: options.bodyMassKg } : {}),
-          ...(r.progression === "double"
-            ? { repMin: range.min, repMax: jumpTooLarge ? Math.min(200, range.max + 2) : range.max }
+          ...(r.progression === "double" && !v2
+            ? {
+                repMin: range.min,
+                repMax: jumpTooLarge && stepPolicy ? stepPolicy.effectiveRepMax : range.max,
+              }
             : !work.length && plan.repMin === undefined && plan.sets.some((s) => !s.warmup && s.reps > 0)
               ? { repMin: plan.sets.find((s) => !s.warmup)!.reps, repMax: plan.sets.find((s) => !s.warmup)!.reps }
               : {}),
-          progressionNote: deload
+          progressionNote: deload || v2
             ? undefined
             : r.progression === "double" && progressive && shouldRaiseWeight
-              ? `Все рабочие подходы прошлого раза достигли ${range.max} повторений. Предложен шаг +${r.incrementKg} кг; диапазон ${range.min}–${range.max}. Измени вес по самочувствию.`
+              ? `Все рабочие подходы прошлого раза достигли ${stepPolicy?.effectiveRepMax ?? range.max} повторений. Предложен шаг +${r.incrementKg} кг; диапазон ${range.min}–${range.max}. Измени вес по самочувствию.`
               : r.progression === "double" && progressive && jumpTooLarge
-                ? `Шаг +${r.incrementKg} кг — это +${Math.round(relativeJump * 100)}% от ${work[0].weight} кг (слишком резкий скачок). Сначала добавь 1–2 повторения с тем же весом или возьми меньший шаг.`
+                ? stepPolicy?.strategy === "intensify_or_swap" && work.every((s) => s.reps >= stepPolicy.effectiveRepMax)
+                  ? `Потолок ${stepPolicy.effectiveRepMax} повт. достигнут, а шаг +${r.incrementKg} кг (+${Math.round(relativeJump * 100)}%) слишком резкий. Используй микрошаг, замедленную эксцентрику или вариант на блоке.`
+                  : `Шаг +${r.incrementKg} кг — это +${Math.round(relativeJump * 100)}% от ${work[0].weight} кг (слишком резкий скачок). Сначала добавь повторения до ${stepPolicy?.effectiveRepMax ?? range.max + 2} с тем же весом или возьми меньший шаг.`
                 : undefined,
           sets: sets.map(({ laidV2: _laidV2, droppedBy: _droppedBy, ...s }) => {
             const idx = s.warmup ? -1 : index++;
@@ -556,7 +585,7 @@ export class TrainingProgram {
           const i = index++;
           const reps = set.reps || entry.repMin || 8;
           const min = percent || wave ? reps : entry.repMin ?? reps;
-          const max = percent || wave ? reps : entry.repMax ?? reps;
+          const max = percent || wave ? reps : Math.max(entry.repMax ?? reps, reps);
           const targetReps = Math.max(min, Math.min(max, reps));
           const restInput = previousWork ?? set;
           const restSeconds = LaidDupPlan.restSecondsForSet(day, entry.exerciseId, plan, {
