@@ -1,3 +1,5 @@
+import { ExecutionIdentity } from "./ExecutionIdentity";
+import { targetVolumeRoles } from "./TargetVolumeRoles";
 import { LaidV2Log } from "./LaidV2Log";
 import { LaidV2Progression, V2_LIFT_BY_SLOT, type V2TmEvidence } from "./LaidV2Progression";
 import { addCalendarDays } from "../lib/calendar";
@@ -779,8 +781,7 @@ export class LaidDupPlan {
         if (entry.exerciseId !== exerciseId) continue;
         for (const set of entry.sets) {
           if (!set.done || set.warmup || set.weight <= 0 || set.reps < 1 || set.reps > 12) continue;
-          const rom = set.execution?.rom ?? entry.execution?.rom;
-          if (rom === "shortened_partial" || rom === "lengthened_partial") continue;
+          if (!ExecutionIdentity.supportsMax(entry, set)) continue;
           const est = OneRepMaxFormulas.rirAdjustedAnchored(set.weight, set.reps, set.rir, 12);
           if (est !== null && (best1Rm === null || est > best1Rm)) best1Rm = est;
         }
@@ -846,8 +847,7 @@ export class LaidDupPlan {
           if (entry.exerciseId !== exerciseId) continue;
           for (const set of entry.sets) {
             if (!set.done || set.warmup || set.weight <= 0 || set.reps < 1 || set.reps > 12) continue;
-            const rom = set.execution?.rom ?? entry.execution?.rom;
-            if (rom === "shortened_partial" || rom === "lengthened_partial") continue;
+            if (!ExecutionIdentity.supportsMax(entry, set)) continue;
             const est = OneRepMaxFormulas.rirAdjustedEpley(set.weight, set.reps, set.rir);
             if (est === null) continue;
             sessionHasQualifying = true;
@@ -1802,8 +1802,7 @@ export class LaidDupPlan {
         if (entry.exerciseId !== id) continue;
         for (const set of entry.sets) {
           if (set.reps > maxReps) continue;
-          const rom = set.execution?.rom ?? entry.execution?.rom;
-          if (rom === "shortened_partial" || rom === "lengthened_partial") continue;
+          if (!ExecutionIdentity.supportsMax(entry, set)) continue;
           const value = estimatedOneRepMax(set, entry);
           if (value !== null && (best === null || value > best)) best = value;
         }
@@ -2225,9 +2224,9 @@ export class LaidDupPlan {
       if (isAxialExercise(item.exerciseId)) axialSets += item.sets;
       const def = (item.entry ? exerciseForEntry(item.entry) : undefined) ?? exerciseById(item.exerciseId);
       if (!def) continue;
-      const primary = new Set(def.primary);
+      const { primary, secondary } = targetVolumeRoles(def);
       for (const p of primary) direct[p] += item.sets;
-      for (const s of new Set(def.secondary)) if (!primary.has(s)) indirect[s] += item.sets;
+      for (const s of secondary) indirect[s] += item.sets;
     }
     const muscles = MUSCLES.map((m) => ({
       id: m.id,
@@ -3107,8 +3106,7 @@ export class LaidDupPlan {
             if (entry.exerciseId !== exerciseId) continue;
             for (const set of entry.sets) {
               if (!set.done || set.warmup || set.weight <= 0 || set.reps < 1) continue;
-              const rom = set.execution?.rom ?? entry.execution?.rom;
-              if (rom === "shortened_partial" || rom === "lengthened_partial") continue;
+              if (!ExecutionIdentity.supportsMax(entry, set)) continue;
               matchedSession = true;
               if (actualTopKg === null || set.weight > actualTopKg) actualTopKg = set.weight;
               if (set.reps <= 12) {

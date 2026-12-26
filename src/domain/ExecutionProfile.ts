@@ -6,12 +6,12 @@ export class ExecutionProfile {
       throw new Error("Проверь параметры выполнения");
     const v = value as Record<string, unknown>;
     const result: Profile = {};
+    if (v.elbowPath !== undefined) {
+      if (v.elbowPath !== "tucked" && v.elbowPath !== "flared") throw new Error("Проверь траекторию локтей");
+      result.elbowPath = v.elbowPath;
+    }
     if (v.rom !== undefined) {
-      if (
-        !["full", "lengthened_partial", "shortened_partial", "custom"].includes(
-          String(v.rom),
-        )
-      )
+      if (typeof v.rom !== "string" || !["full", "lengthened_partial", "shortened_partial", "custom"].includes(v.rom))
         throw new Error("Неизвестная амплитуда");
       result.rom = v.rom as Profile["rom"];
     }

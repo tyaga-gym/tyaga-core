@@ -6,7 +6,9 @@ import type { Workout, Settings } from "../lib/types";
 
 /** A journal report, not an estimate of physiological stimulus or recovery. */
 export class SessionReport {
-  constructor(private workout: Workout, private settings: Settings = DEFAULT_SETTINGS) {}
+  constructor(private workout: Workout, private settings: Settings = DEFAULT_SETTINGS) {
+    this.settings = { ...settings, timeZone: workout.timeZone ?? settings.timeZone };
+  }
   get sets() {
     const done = new AnalyticsFacts([this.workout], { setKind: "all", timeZone:this.settings.timeZone }).sets().map((f)=>f.set);
     return { working: done.filter(s => !s.warmup).length, warmup: done.filter(s => s.warmup).length, total: done.length };

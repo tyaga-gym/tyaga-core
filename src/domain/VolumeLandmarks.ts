@@ -1,42 +1,20 @@
 import { AnalyticsFacts } from "./AnalyticsFacts";
-import { trailingWindow } from "../lib/calendar";
+import { addCalendarDays, trailingWindow } from "../lib/calendar";
 import { MUSCLES } from "../data/muscles";
 import type { Muscle, MuscleLoad, Workout } from "../lib/types";
-import { TrainingAnalytics, type AnalysisOptions } from "./TrainingAnalytics";
+import type { AnalysisOptions } from "./TrainingAnalytics";
+import { resolveMuscleMapping, targetVolumeRoles } from "./TargetVolumeRoles";
+import { VolumeReferences, type VolumeReference, type VolumeReferenceOverrides } from "./VolumeReferences";
 
-export interface VolumeLandmarkBracket {
+export interface VolumeLandmarkBracket extends VolumeReference {
   muscle: Muscle;
   muscleName: string;
-  /** Maintenance Volume — минимум для удержания массы. */
-  mv: number;
-  /** Minimum Effective Volume — минимум для запуска роста. */
-  mev: number;
-  /** Нижняя граница оптимального диапазона гипертрофии (MAV). */
-  mavLow: number;
-  /** Верхняя граница оптимального диапазона гипертрофии (MAV). */
-  mavHigh: number;
-  /** Maximum Recoverable Volume — ориентировочный порог восстановления. */
-  mrv: number;
-  /** Совместимость со старым API: начало продуктивного диапазона роста (MEV). */
   referenceMin: number;
-  /** Совместимость со старым API: верх продуктивного диапазона роста (MAV high). */
   referenceMax: number;
 }
-
-export type VolumeStatusKind =
-  | "no_sets"
-  | "below_reference"
-  | "within_reference"
-  | "above_reference";
-
-export type VolumePhase =
-  | "no_sets"
-  | "below_mv"
-  | "maintenance"
-  | "min_growth"
-  | "optimal_growth"
-  | "high_volume"
-  | "overreaching";
+export type VolumeStatusKind = "no_sets" | "below_reference" | "within_reference" | "above_reference";
+/** Stable IDs for existing consumers; these are bands of recorded volume, not physiological states. */
+export type VolumePhase = "no_sets" | "below_mv" | "maintenance" | "min_growth" | "optimal_growth" | "high_volume" | "overreaching";
 
 export interface MuscleVolumeAssessment {
   muscle: Muscle;
@@ -48,184 +26,148 @@ export interface MuscleVolumeAssessment {
   status: VolumeStatusKind;
   statusLabel: string;
   statusColor: string;
-  /** Детальная физиологическая фаза объёма (MV / MEV / MAV / MRV). */
   phase: VolumePhase;
   phaseLabel: string;
   phaseShort: string;
   phaseColor: string;
-  /** Понятный прогноз эффекта при сохранении текущего объёма. */
   effectSummary: string;
   recommendation: string;
-  /** Процент заполнения шкалы до MRV (может быть > 100 при превышении). */
   progressPercent: number;
 }
 
-/**
- * Недельные ориентиры объёма (рабочие подходы/нед.: прямые + 0,5 × косвенные; разминка не считается).
- * Основано на мета-анализах Schoenfeld et al., Pelland et al. (дробный учёт косвенных подходов и убывающая отдача)
- * и ориентирах RP Hypertrophy (MV / MEV / MAV / MRV по группам мышц для среднего атлета).
- */
+export interface RecordedVolumeComparison {
+  current: number;
+  prior21: number;
+  /** Number of separate 7-date blocks with at least one entry for this exact series. */
+  baselineWeeks: number;
+  weeklyBaseline: number | null;
+  deltaPct: number | null;
+  direction: "above" | "below" | "unchanged" | "insufficient_baseline" | "no_current_records";
+  sessions: number;
+  maxSessionSets: number | null;
+}
+
+interface SeriesAccumulator {
+  current: number;
+  priorWeeks: [number, number, number];
+  bySession: Map<string, number>;
+}
+interface GroupAccumulator extends SeriesAccumulator {
+  direct: number;
+  indirect: number;
+  knownHard: number;
+  unknownRir: number;
+}
+
+const amount = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+
+/** Counts describe journal entries. Landmarks and past recorded volume are independent comparisons. */
 export class VolumeLandmarksCalculator {
-  static getBracket(muscle: Muscle): VolumeLandmarkBracket {
+  static getBracket(muscle: Muscle, overrides?: VolumeReferenceOverrides): VolumeLandmarkBracket {
     const zone = MUSCLES.find((m) => m.id === muscle)!;
-    return {
-      muscle,
-      muscleName: zone.name,
-      mv: zone.mv,
-      mev: zone.mev,
-      mavLow: zone.mavLow,
-      mavHigh: zone.mavHigh,
-      mrv: zone.mrv,
-      referenceMin: zone.mev,
-      referenceMax: zone.mavHigh,
-    };
+    const reference = VolumeReferences.resolve(muscle, overrides);
+    return { ...reference, muscle, muscleName: zone.name, referenceMin: reference.mev, referenceMax: reference.mrv };
   }
 
-  static assessMuscleVolume(muscle: Muscle, actualSets: number): MuscleVolumeAssessment {
+  static assessMuscleVolume(muscle: Muscle, actualSets: number, overrides?: VolumeReferenceOverrides): MuscleVolumeAssessment {
     if (!Number.isFinite(actualSets) || actualSets < 0)
       throw new RangeError("Число подходов должно быть конечным и неотрицательным");
-
-    const bracket = this.getBracket(muscle);
-    const scaleMax = bracket.mrv + 4;
-    const base = {
-      muscle,
-      muscleName: bracket.muscleName,
-      actualSets,
-      directSets: actualSets,
-      indirectSets: 0,
-      bracket,
-      progressPercent: (actualSets / scaleMax) * 100,
-    };
-
-    if (actualSets === 0) {
-      return {
-        ...base,
-        status: "no_sets",
-        statusLabel: "Нет нагрузки",
-        statusColor: "#7e8b91",
-        phase: "no_sets",
-        phaseLabel: "Нет нагрузки",
-        phaseShort: "Пусто",
-        phaseColor: "#7e8b91",
-        effectSummary: "Нет стимула за неделю; при паузе дольше 2–3 недель начнётся детренировка.",
-        recommendation: `Для удержания массы нужно от ${bracket.mv} подх./нед., для роста — от ${bracket.mev} подх./нед.`,
-      };
-    }
-
-    if (actualSets < bracket.mv) {
-      return {
-        ...base,
-        status: "below_reference",
-        statusLabel: "Ниже поддержки",
-        statusColor: "#94a3b8",
-        phase: "below_mv",
-        phaseLabel: "Ниже поддержки (< MV)",
-        phaseShort: "< MV",
-        phaseColor: "#94a3b8",
-        effectSummary: "Объёма меньше порога удержания — при таком темпе возможен постепенный откат.",
-        recommendation: `Добавь хотя бы до ${bracket.mv} трудных подходов для удержания массы или до ${bracket.mev} — чтобы запустить рост.`,
-      };
-    }
-
-    if (actualSets < bracket.mev) {
-      return {
-        ...base,
-        status: "below_reference",
-        statusLabel: "Поддержка массы",
-        statusColor: "#38bdf8",
-        phase: "maintenance",
-        phaseLabel: "Поддержка массы (MV)",
-        phaseShort: "Поддержка",
-        phaseColor: "#38bdf8",
-        effectSummary: "Удержание текущей мышечной массы и силы без заметной гипертрофии.",
-        recommendation: `Отлично для разгрузки или занятой недели. Чтобы мышца росла, подними объём до ${bracket.mev}–${bracket.mavLow} подх./нед. (рост возможен и ниже у новичков).`,
-      };
-    }
-
-    if (actualSets < bracket.mavLow) {
-      return {
-        ...base,
-        status: "within_reference",
-        statusLabel: "Начальный рост",
-        statusColor: "#22c55e",
-        phase: "min_growth",
-        phaseLabel: "Начальный рост (MEV)",
-        phaseShort: "Старт роста",
-        phaseColor: "#22c55e",
-        effectSummary: "Минимально эффективный объём — запускает набор мышечной массы при хорошем качестве подходов (RIR 0–3).",
-        recommendation: `Хорошая стартовая точка цикла. Если веса и повторы растут — оставайся здесь; если прогресс встал, добавь до ${bracket.mavLow}–${bracket.mavHigh} подх./нед.`,
-      };
-    }
-
-    if (actualSets <= bracket.mavHigh) {
-      return {
-        ...base,
-        status: "within_reference",
-        statusLabel: "Набор массы",
-        statusColor: "#4ade80",
-        phase: "optimal_growth",
-        phaseLabel: "Набор массы (MAV)",
-        phaseShort: "Набор массы",
-        phaseColor: "#4ade80",
-        effectSummary: "Оптимальная зона гипертрофии — максимальная отдача на единицу усталости.",
-        recommendation: "Держи этот диапазон, пока веса или повторения растут и восстановление в норме. Подходы должны быть близки к отказу (RIR 0–3).",
-      };
-    }
-
-    if (actualSets <= bracket.mrv) {
-      return {
-        ...base,
-        status: "above_reference",
-        statusLabel: "Высокий объём",
-        statusColor: "#f59e0b",
-        phase: "high_volume",
-        phaseLabel: "Предельный объём (к MRV)",
-        phaseShort: "Высокий объём",
-        phaseColor: "#f59e0b",
-        effectSummary: "Рост возможен, но отдача падает, а локальная и системная усталость быстро накапливаются.",
-        recommendation: `Оправдано в пиковую неделю перед разгрузкой. Следи за сном, суставами и рабочими весами — при спаде сразу сбавляй объём.`,
-      };
-    }
-
-    return {
-      ...base,
-      status: "above_reference",
-      statusLabel: "Риск перетренировки",
-      statusColor: "#ef4444",
-      phase: "overreaching",
-      phaseLabel: "Риск перетренировки (> MRV)",
-      phaseShort: "Перегруз",
-      phaseColor: "#ef4444",
-      effectSummary: "Выше среднего предела восстановления — риск перетренировки, падения силы и перегрузки связок.",
-      recommendation: `Снизь объём до ${bracket.mavLow}–${bracket.mavHigh} подх./нед. или сделай разгрузочную неделю (~${bracket.mv} подх.). Само число подходов не определяет перетренированность, но при таком объёме восстановление обычно не успевает.`,
-    };
+    const bracket = this.getBracket(muscle, overrides);
+    const { mv, mev, mavLow, mavHigh, mrv } = bracket;
+    const band = (
+      phase: VolumePhase, status: VolumeStatusKind, label: string, short: string, color: string, description: string,
+    ): MuscleVolumeAssessment => ({
+      muscle, muscleName: bracket.muscleName, actualSets, directSets: actualSets, indirectSets: 0, bracket,
+      phase, status, statusLabel: short, statusColor: color, phaseLabel: label, phaseShort: short, phaseColor: color,
+      effectSummary: description,
+      recommendation: "Сопоставляй объём с предыдущими записями, результатами и самочувствием. Он не определяет перетренированность.",
+      progressPercent: 100 * actualSets / (mrv + 4),
+    });
+    if (actualSets === 0) return band("no_sets", "no_sets", "Нет зачтённых подходов", "Нет подходов", "#7e8b91", "Для этой группы в выбранных записях нет зачтённых прямых или косвенных подходов.");
+    if (actualSets < mv) return band("below_mv", "below_reference", "Ниже нижней отметки (MV)", "Ниже MV", "#94a3b8", `Записано меньше нижней отметки — ${mv} экв. подх.`);
+    if (actualSets < mev) return band("maintenance", "below_reference", "Нижний диапазон (MV–MEV)", "От MV до MEV", "#38bdf8", `От ${mv} до ${mev} экв. подх., не включая верхнюю границу.`);
+    if (actualSets < mavLow) return band("min_growth", "within_reference", "От MEV до начала MAV", "От MEV до MAV", "#38bdf8", `От ${mev} до ${mavLow} экв. подх., не включая верхнюю границу.`);
+    if (actualSets <= mavHigh) return band("optimal_growth", "within_reference", "Средний диапазон (MAV)", "В диапазоне MAV", "#4ade80", `От ${mavLow} до ${mavHigh} экв. подх. включительно.`);
+    if (actualSets <= mrv) return band("high_volume", "within_reference", "Высокий объём (до MRV включительно)", "Высокий объём", "#f59e0b", `Выше ${mavHigh}, но не выше верхнего ориентира ${mrv} экв. подх.`);
+    return band("overreaching", "above_reference", "Выше верхнего ориентира (MRV)", "Выше ориентира", "#e5a84c", `Записанный объём выше верхнего ориентира ${mrv} экв. подх. Он не определяет индивидуальную переносимость нагрузки.`);
   }
 
-  static assessWeeklyLoads(loads: MuscleLoad[]): MuscleVolumeAssessment[] {
-    return loads.map((load) => ({
-      ...this.assessMuscleVolume(load.id, load.direct + load.indirect * 0.5),
-      directSets: load.direct,
-      indirectSets: load.indirect,
+  static assessWeeklyLoads(loads: MuscleLoad[], overrides?: VolumeReferenceOverrides): MuscleVolumeAssessment[] {
+    return loads.map(load => ({
+      ...this.assessMuscleVolume(load.id, load.direct + load.indirect * 0.5, overrides),
+      directSets: load.direct, indirectSets: load.indirect,
     }));
   }
 
-  /** Always seven calendar dates ending today, independent of the atlas week/filter. */
-  static assessWeek(workouts: Workout[], endDate: string, options: Pick<AnalysisOptions, "mapping" | "timeZone" | "now"> = {}) {
-    const startDate = trailingWindow(endDate, 7).from;
-    const selected = new AnalyticsFacts(workouts, { ...options, from: startDate, through: endDate }).workouts();
-    const loads = new TrainingAnalytics(selected, options).zoneLoad();
-    const hardLoads = new TrainingAnalytics(selected, { ...options, maxRir: 3 }).zoneLoad();
-    const sets = selected.flatMap((w) => w.exercises.flatMap((e) => e.sets))
-      .filter((s) => s.done && !s.warmup);
+  private static series(): SeriesAccumulator {
+    return { current: 0, priorWeeks: [0, 0, 0], bySession: new Map() };
+  }
+
+  private static add(series: SeriesAccumulator, block: number, session: string, value: number) {
+    if (block < 3) { series.priorWeeks[block] += value; return; }
+    series.current += value;
+    series.bySession.set(session, (series.bySession.get(session) ?? 0) + value);
+  }
+
+  private static compare(series: SeriesAccumulator): RecordedVolumeComparison {
+    const prior21 = series.priorWeeks.reduce((a, b) => a + b, 0);
+    const baselineWeeks = series.priorWeeks.filter(n => n > 0).length;
+    // Minimum spread and amount for a descriptive ratio, not a way to certify complete logging.
+    const weeklyBaseline = baselineWeeks === 3 && prior21 >= 6 ? prior21 / 3 : null;
+    const deltaPct = !series.current || weeklyBaseline === null ? null : Math.round((series.current / weeklyBaseline - 1) * 1000) / 10;
     return {
-      startDate,
-      endDate,
-      workingSets: sets.length,
-      unknownRirSets: sets.filter((s) => s.rir === null).length,
-      assessments: this.assessWeeklyLoads(loads).map((row, i) => ({
-        ...row,
-        knownHardSets: hardLoads[i].direct + hardLoads[i].indirect * 0.5,
+      current: series.current, prior21, baselineWeeks, weeklyBaseline, deltaPct,
+      direction: !series.current ? "no_current_records" : deltaPct === null ? "insufficient_baseline" : deltaPct > 0 ? "above" : deltaPct < 0 ? "below" : "unchanged",
+      sessions: series.bySession.size,
+      maxSessionSets: series.bySession.size ? Math.max(...series.bySession.values()) : null,
+    };
+  }
+
+  static describeComparison(c: RecordedVolumeComparison, unit: "подх." | "экв. подх."): string {
+    if (c.direction === "no_current_records") return "За последние 7 дней нет зачтённых подходов; изменение не оценивается.";
+    if (c.deltaPct === null || c.weeklyBaseline === null) return `Мало данных для сравнения: ${amount.format(c.prior21)} ${unit} за предыдущие 21 день, с записями ${c.baselineWeeks} из 3 недель.`;
+    const delta = c.deltaPct > 0 ? `+${amount.format(c.deltaPct)}` : amount.format(c.deltaPct);
+    const relation = c.direction === "above" ? "Выше привычного по записям" : c.direction === "below" ? "Ниже привычного по записям" : "На уровне прошлых записей";
+    return `${relation}: ${delta}% к среднему ${amount.format(c.weeklyBaseline)} ${unit}/нед.`;
+  }
+
+  /** One pass over canonical facts across both windows: a revised date cannot leave an older copy in either. */
+  static assessWeek(workouts: Workout[], endDate: string, options: Pick<AnalysisOptions, "mapping" | "timeZone" | "now"> & { volumeReferences?: VolumeReferenceOverrides } = {}) {
+    const currentWindow = trailingWindow(endDate, 7);
+    const baselineWindow = { from: addCalendarDays(currentWindow.from, -21), through: addCalendarDays(currentWindow.from, -1) };
+    const secondWeek = addCalendarDays(baselineWindow.from, 7);
+    const thirdWeek = addCalendarDays(secondWeek, 7);
+    const facts = new AnalyticsFacts(workouts, { ...options, from: baselineWindow.from, through: endDate }).sets();
+    const overall = this.series();
+    const groups = new Map<Muscle, GroupAccumulator>(MUSCLES.map(m => [m.id, { ...this.series(), direct: 0, indirect: 0, knownHard: 0, unknownRir: 0 }]));
+    let unknownRirSets = 0;
+    for (const { workout, set, entry, exercise } of facts) {
+      const block = workout.date >= currentWindow.from ? 3 : workout.date >= thirdWeek ? 2 : workout.date >= secondWeek ? 1 : 0;
+      this.add(overall, block, workout.id, 1);
+      if (block === 3 && set.rir === null) unknownRirSets++;
+      const roles = targetVolumeRoles(resolveMuscleMapping({ entry, exercise }, options.mapping));
+      const credit = (m: Muscle, direct: boolean) => {
+        const g = groups.get(m)!;
+        const v = direct ? 1 : 0.5;
+        this.add(g, block, workout.id, v);
+        if (block !== 3) return;
+        if (direct) g.direct++; else g.indirect++;
+        if (set.rir === null) g.unknownRir++;
+        if (AnalyticsFacts.isHard(set)) g.knownHard += v;
+      };
+      for (const m of roles.primary) credit(m, true);
+      for (const m of roles.secondary) credit(m, false);
+    }
+    return {
+      startDate: currentWindow.from, endDate, currentWindow, baselineWindow,
+      workingSets: overall.current, unknownRirSets, overall: this.compare(overall),
+      assessments: Array.from(groups, ([m, g]) => ({
+        ...this.assessMuscleVolume(m, g.current, options.volumeReferences),
+        directSets: g.direct, indirectSets: g.indirect, knownHardSets: g.knownHard,
+        unknownRirSets: g.unknownRir, comparison: this.compare(g),
       })),
     };
   }
 }
+
+export type WeeklyVolumeReport = ReturnType<typeof VolumeLandmarksCalculator.assessWeek>;

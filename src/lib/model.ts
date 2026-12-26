@@ -1,4 +1,5 @@
 import { AnalyticsFacts, type FactsOptions } from "../domain/AnalyticsFacts";
+import { targetVolumeRoles } from "../domain/TargetVolumeRoles";
 import { TrainingVolume } from "../domain/TrainingVolume";
 import { WorkoutReference } from "../domain/WorkoutReference";
 import { PreviousSets } from "../domain/PreviousSets";
@@ -152,17 +153,19 @@ export function makeWorkout(
   history: Workout[] = [],
   timeZone = browserTimeZone(),
   blank = false,
+  startedAt = new Date(),
 ): Workout {
+  const date = localDate(startedAt, timeZone);
   return {
     id: crypto.randomUUID(),
     name: "Новая тренировка",
-    date: localDate(new Date(), timeZone),
+    date,
     duration: 0,
     notes: "",
-    exercises: ids.map((id) => makeExerciseEntry(id, history, localDate(new Date(), timeZone), timeZone, blank)),
+    exercises: ids.map((id) => makeExerciseEntry(id, history, date, timeZone, blank)),
     revision: 0,
     timeZone,
-    createdAt: new Date().toISOString(),
+    createdAt: startedAt.toISOString(),
     analysisVersion: 2,
   };
 }
@@ -211,7 +214,7 @@ export function buildBalancePlan(
           (m) => ANATOMICAL_MUSCLES.find((x) => x.id === m.muscleId)!.zone,
         ),
       ].some((m) => excluded.includes(m)),
-  );
+  ).map(e => ({ e, ...targetVolumeRoles(e) }));
   const picks: {
     exercise: Exercise;
     reason: string;
@@ -225,30 +228,24 @@ export function buildBalancePlan(
   while (picks.length < 6) {
     const candidates = pool
       .filter(
-        (e) =>
+        ({ e }) =>
           !picks.some((p) => p.exercise.familyId === e.familyId) &&
           seconds + exerciseSeconds(e) <= minutes * 60,
       )
-      .map((e) => ({
-        e,
-        directScore: e.primary.reduce(
-          (s, m) => s + Math.min(remaining[m], 3),
-          0,
-        ),
-        tieScore: e.secondary.reduce(
-          (s, m) => s + Math.min(remaining[m], 3),
-          0,
-        ),
+      .map(({ e, primary, secondary }) => ({
+        e, primary,
+        directScore: primary.reduce((sum, m) => sum + Math.min(remaining[m], 3), 0),
+        tieScore: secondary.reduce((sum, m) => sum + Math.min(remaining[m], 3), 0),
       }))
       .sort((a, b) => b.directScore - a.directScore || b.tieScore - a.tieScore);
     const best = candidates[0];
     if (!best || best.directScore <= 0) break;
-    const target = [...best.e.primary].sort(
+    const target = [...best.primary].sort(
       (a, b) => remaining[b] - remaining[a],
     )[0];
     const muscle = loads.find((m) => m.id === target)!;
     const gains: Partial<Record<Muscle, number>> = {};
-    best.e.primary.forEach((m) => {
+    best.primary.forEach((m) => {
       gains[m] = 3;
       remaining[m] = Math.max(0, remaining[m] - 3);
     });

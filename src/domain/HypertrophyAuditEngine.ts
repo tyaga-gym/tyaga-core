@@ -56,7 +56,10 @@ export interface HypertrophyAuditReport {
   readonly jointSafetyScore: number;
   readonly blindSpots: readonly RegionBlindSpot[];
   readonly recommendations: readonly AuditRecommendation[];
+  /** Взвешенные единицы модели, не число строк в дневнике. */
   readonly totalSets: number;
+  readonly workingSets: number;
+  readonly unratedStretchSets: number;
   readonly regions: readonly RegionVolume[];
   readonly unmapped: readonly WeeklyExerciseVolume[];
 }
@@ -85,16 +88,11 @@ export class HypertrophyAuditEngine {
     weakLinks?: WeakLinkContext,
     auditOptions?: { energyStatus?: EnergyStatus; suppressBlindSpots?: boolean },
   ): HypertrophyAuditReport {
-    const { volumes, setsByExercise, unmapped, variantIds } = regionalVolume(weeklySets);
+    const { volumes, workingSets, setsByExercise, unmapped, variantIds,
+      stretchUnits, ratedUnits, unratedStretchSets } = regionalVolume(weeklySets);
     const regionFractionalSets = {} as Record<HypertrophyRegionId, number>;
-    for (const { region, volume } of volumes) regionFractionalSets[region] = volume;
-
-    let totalSets = 0;
-    for (const [exerciseId, sets] of setsByExercise) {
-      if (EXERCISE_PROFILES_V3[exerciseId]) totalSets += sets;
-    }
-
-    let stretchWeightedSets = 0;
+    for (const { region, modelVolume } of volumes) regionFractionalSets[region] = modelVolume;
+    const totalSets = [...setsByExercise.values()].reduce((sum, units) => sum + units, 0);
     let sfrWeightedSum = 0;
     let jointPenalty = 0;
 
@@ -106,12 +104,6 @@ export class HypertrophyAuditEngine {
 
       const sfr = longLevers ? profile.sfrLongLevers : profile.sfrBase;
       sfrWeightedSum += sets * sfr;
-
-      if (profile.stretchScore === 3) {
-        stretchWeightedSets += sets;
-      } else if (profile.stretchScore === 2 && profile.resistanceProfile === "lengthened") {
-        stretchWeightedSets += sets * 0.5;
-      }
 
       const safety = this.guard.evaluateExerciseSafety(exerciseId, painLogs, longLevers, nowMs);
       const setShare = totalSets > 0 ? sets / totalSets : 0;
@@ -156,9 +148,9 @@ export class HypertrophyAuditEngine {
     const regionalCoverageScore = totalSets > 0 ? round1((100 / AUDITED_REGIONS.length) * coverageSum) : 0;
 
     // 2. Доля стимула в растянутой позиции (>=45% = 100 б., вес 0.20; без штрафа за >70%)
-    const stretchStimulusShare = totalSets > 0 ? round1((100 * stretchWeightedSets) / totalSets) : 0;
+    const stretchStimulusShare = ratedUnits > 0 ? round1((100 * stretchUnits) / ratedUnits) : 0;
     let stretchMetricScore = 0;
-    if (totalSets > 0) {
+    if (ratedUnits > 0) {
       if (stretchStimulusShare >= 45) {
         stretchMetricScore = 100;
       } else {
@@ -176,18 +168,15 @@ export class HypertrophyAuditEngine {
     const totalScore =
       totalSets > 0
         ? round1(
-            0.4 * regionalCoverageScore +
-              0.2 * stretchMetricScore +
-              0.25 * sfrScore +
-              0.15 * jointSafetyScore,
+            (0.4 * regionalCoverageScore + 0.2 * stretchMetricScore + 0.25 * sfrScore + 0.15 * jointSafetyScore) /
+              (ratedUnits > 0 ? 1 : 0.8),
           )
         : 0;
 
     // Генерация Топ-3 рекомендаций в строгой иерархии приоритетов
     const recommendations: AuditRecommendation[] = [];
     const addedSet = new Set<string>();
-    // A generic swap assumes a single catalog profile for the entire exercise.
-    // Never use variant rows as donors under that assumption.
+    // Не предлагаем замену по стандартной карте, когда часть подходов изменила акцент.
     const removedSet = new Set(variantIds);
 
     // Приоритет 1: joint_safety
@@ -252,7 +241,7 @@ export class HypertrophyAuditEngine {
           targetRegion: spot.region,
           removeExerciseId: null,
           addExerciseId: candidate.id,
-          reason: `Вариант для зоны «${REGION_META[spot.region].label}» (${spot.volume}/${spot.threshold} экв. подх.).`,
+          reason: `Вариант для зоны «${REGION_META[spot.region].label}» (${spot.volume}/${spot.threshold} усл. ед. по модели).`,
         });
       }
     }
@@ -308,6 +297,7 @@ export class HypertrophyAuditEngine {
       recommendations: totalSets ? recommendations : [],
       regions: volumes,
       unmapped,
+      workingSets, unratedStretchSets,
       totalSets: round1(totalSets),
     };
   }
@@ -388,11 +378,13 @@ export class HypertrophyAuditEngine {
     for (const r of slots) {
       const daysPerWeek = from ? 1 : r.eightDayCycle ? 7 / 8 : Math.max(1, r.days.length);
       for (const ex of r.exercises) {
+        // Упрощённый шаблон может ссылаться на актуальный id без редакции. Историю так не пересчитываем.
+        const planned = ex.catalogRevision == null && !ex.externalDefinition ? { ...ex, catalogRevision: 2 as const } : ex;
         for (const set of ex.sets) {
-          if (!set.warmup) {
+          if (!set.warmup && !set.droppedBy) {
             const execWeight = this.setExecutionWeight(ex, set);
             const effective = execWeight === 1 ? daysPerWeek : round2(daysPerWeek * execWeight);
-            weeklySets.push(volumeEntry(ex, set, effective));
+            weeklySets.push(volumeEntry(planned, set, effective, daysPerWeek));
           }
         }
       }

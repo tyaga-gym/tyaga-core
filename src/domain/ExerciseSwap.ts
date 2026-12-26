@@ -9,6 +9,24 @@ import { PreviousSets } from "./PreviousSets";
  * истории поля остаются пустыми. Выполненный подход старого упражнения в новое не переходит.
  */
 export class ExerciseSwap {
+  /** В отличие от ручной правки упражнения, подсказка при дискомфорте не
+   * исправляет историю и не назначает вес. Ноль помощи тоже был бы назначением. */
+  static canSwapForDiscomfort(entry: WorkoutExercise): boolean {
+    return entry.sets.some(s => !s.warmup) && !entry.sets.some(s => s.done || s.droppedBy || s.laidV2);
+  }
+
+  static forDiscomfort(entry: WorkoutExercise, next: Exercise): WorkoutExercise | null {
+    if (!this.canSwapForDiscomfort(entry) || next.id === entry.exerciseId) return null;
+    const sets = entry.sets.filter(s => !s.warmup).map(({ id }) => ({
+      id, weight: 0, reps: next.recording.type === "duration" ? 1 : 0, rir: null, warmup: false, done: false,
+    }));
+    return this.rename({
+      exerciseId: entry.exerciseId, sets,
+      ...(entry.supersetId ? { supersetId: entry.supersetId } : {}),
+      ...(entry.bodyMassKg !== undefined ? { bodyMassKg: entry.bodyMassKg } : {}),
+    }, next);
+  }
+
   /** Правило веса и тип записи (с учётом тренажёра и числа снарядов/латеральности). */
   static sameRule(
     oldLoadMode: string | undefined,

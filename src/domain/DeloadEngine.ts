@@ -1,6 +1,9 @@
+import { LaidV2Progression } from "./LaidV2Progression";
+import { targetVolumeRoles } from "./TargetVolumeRoles";
 import { LaidV2Log } from "./LaidV2Log";
 import { ENERGY_CAPACITY_MULTIPLIER } from "./AdaptiveNutritionEngine";
 import { AnalyticsFacts } from "./AnalyticsFacts";
+import { isMultiJoint } from "./MovementPattern";
 import { ExecutionIdentity } from "./ExecutionIdentity";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
 /**
@@ -10,7 +13,7 @@ import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
  * reactive deload triggers (S1..S5), continuous kEnergy scaling, and deload workout transforms.
  */
 
-import type { Exercise, Workout, SetEntry } from "../lib/types";
+import type { Exercise, Muscle, Workout, SetEntry } from "../lib/types";
 import { exerciseForEntry } from "../lib/catalog";
 import { addCalendarDays, browserTimeZone, localDate } from "../lib/calendar";
 
@@ -46,11 +49,23 @@ export interface DeloadEvaluateV2Options {
   corePainRepeated?: boolean;
 }
 
+export interface ObservedPerformanceDrop {
+  exerciseId: string;
+  name: string;
+  muscles: Muscle[];
+  reason: "less_reserve" | "fewer_reps";
+  weight: number;
+  dates: string[];
+  values: number[];
+}
+
 export interface DeloadEvaluationV2 {
   status: "optimal" | "productive_overreach" | "deload_recommended" | "pain_reported";
   workouts35d: number;
   workingSets35d: number;
   failureSets35d: number;
+  unknownRirSets35d: number;
+  observedPerformanceDrops: ObservedPerformanceDrop[];
   recommendedMode: DeloadModeV2;
   axialUtilization: number;
   localUtilization: number;
@@ -276,11 +291,7 @@ export class DeloadEngine {
     ) {
       return 1.5;
     }
-    const isMultiJoint =
-      exercise.jointActions.length >= 2 ||
-      exercise.primary.length >= 2 ||
-      (exercise.secondary.length > 0 && exercise.recording.loadMode !== "machine_stack");
-    if (!isMultiJoint) return 0.15;
+    if (!isMultiJoint(exercise)) return 0.15;
     if (exercise.recording.loadMode === "machine_stack") return 0.5;
     return 1.0;
   }
@@ -289,6 +300,56 @@ export class DeloadEngine {
    * Модуль 4 (v2): двухкомпонентная EWMA-модель усталости (осевая τ=4д, локальная τ=10д)
    * и многофакторная матрица реактивной разгрузки (S1..S5) без ложных срабатываний на DUP v2.
    */
+  /** Compare the best set at the same recorded weight in the last three sessions of the same execution.
+   * Never infer a missing RIR, compare a deliberate deload, or attribute a result to muscle recovery. */
+  private static repeatedDrops(workouts: Workout[], recentStart: string): ObservedPerformanceDrop[] {
+    type SetResult = { reps: number; rir: number | null };
+    type Session = { date: string; loads: Map<number, SetResult> };
+    const executions = new Map<string, { exercise: Exercise; sessions: Map<string, Session> }>();
+    for (const w of workouts) {
+      if (!LaidV2Progression.regular(w)) continue;
+      for (const e of w.exercises) {
+        const def = exerciseForEntry(e);
+        if (!def || def.recording.type === "duration") continue;
+        const mode = def.recording.loadMode;
+        // Bodyweight/assistance/legacy and unidentified stations do not give a comparable external load.
+        if (!(mode === "total_external" || mode === "per_implement" ||
+            (mode === "machine_stack" && !!(e.machineInstanceId || e.equipmentNote?.trim())))) continue;
+        for (const s of e.sets) {
+          if (s.weight <= 0) continue;
+          const key = ExecutionIdentity.key(e, s);
+          let group = executions.get(key);
+          if (!group) { group = { exercise: def, sessions: new Map() }; executions.set(key, group); }
+          let session = group.sessions.get(w.id);
+          if (!session) { session = { date: w.date, loads: new Map() }; group.sessions.set(w.id, session); }
+          const best = session.loads.get(s.weight);
+          if (!best || s.reps > best.reps) session.loads.set(s.weight, { reps: s.reps, rir: s.rir });
+          else if (s.reps === best.reps) best.rir = best.rir === null || s.rir === null ? null : Math.max(best.rir, s.rir);
+        }
+      }
+    }
+    const results: ObservedPerformanceDrop[] = [];
+    for (const { exercise, sessions } of executions.values()) {
+      const last = [...sessions.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-3);
+      if (last.length !== 3 || new Set(last.map(s => s.date)).size !== 3 || last[1].date < recentStart) continue;
+      for (const [weight, base] of [...last[0].loads.entries()].sort((a, b) => b[0] - a[0])) {
+        const a = last[1].loads.get(weight);
+        const b = last[2].loads.get(weight);
+        if (base.rir === null || !a || a.rir === null || !b || b.rir === null) continue;
+        const lowerRir = a.reps === base.reps && b.reps === base.reps && a.rir <= base.rir - 1 && b.rir <= base.rir - 1;
+        const fewerReps = a.reps < base.reps && b.reps < base.reps && a.rir <= base.rir && b.rir <= base.rir;
+        if (!lowerRir && !fewerReps) continue;
+        results.push({
+          exerciseId: exercise.id, name: exercise.name, muscles: targetVolumeRoles(exercise).primary,
+          weight, dates: last.map(s => s.date), reason: lowerRir ? "less_reserve" : "fewer_reps",
+          values: lowerRir ? [base.rir, a.rir, b.rir] : [base.reps, a.reps, b.reps],
+        });
+        break;
+      }
+    }
+    return results;
+  }
+
   public static evaluateV2(
     workouts: Workout[],
     options: DeloadEvaluateV2Options = {},
@@ -322,6 +383,7 @@ export class DeloadEngine {
     let workingSets35d = 0;
     let failureSets35d = 0;
     let totalRecentWorkingSets = 0;
+    let unknownRirSets35d = 0;
     let heavyLowRepSets = 0;
     const last14Start = addCalendarDays(today, -13);
 
@@ -338,14 +400,10 @@ export class DeloadEngine {
         for (const s of e.sets) {
           if (!s.done || s.warmup) continue;
           workingSets35d++;
-          const rir = effectiveRir(s);
+          const rir = isDuration ? null : effectiveRir(s);
           if (rir === 0) failureSets35d++;
-          const mRir =
-            rir === 0
-              ? 1.35
-              : rir !== null && Number.isFinite(rir) && rir <= 2
-                ? 1.0
-                : 0.7;
+          if (!isDuration && rir === null) unknownRirSets35d++;
+          const mRir = rir === 0 ? 1.35 : rir === null || rir <= 2 ? 1.0 : 0.7;
           const mRepsAxial = isDuration ? 0.75 : s.reps <= 5 ? 1.25 : s.reps <= 10 ? 1.0 : 0.75;
           const mRepsLocal = isDuration ? 1.0 : s.reps <= 5 ? 0.85 : s.reps <= 12 ? 1.0 : 1.15;
           dayAxial += mRir * mRepsAxial * mExAxial * mBio;
@@ -633,6 +691,8 @@ export class DeloadEngine {
       workouts35d: ewmaWorkouts.length,
       workingSets35d,
       failureSets35d,
+      unknownRirSets35d,
+      observedPerformanceDrops: this.repeatedDrops(ewmaWorkouts, recent7Start),
       recommendedMode,
       axialUtilization,
       localUtilization,

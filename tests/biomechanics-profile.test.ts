@@ -3,7 +3,28 @@ import test from "node:test";
 import { BiomechanicsProfileStore, DEFAULT_BIOMECHANICS_PROFILE } from "../src/domain/BiomechanicsProfile";
 import { AdaptiveNutritionEngine } from "../src/domain/AdaptiveNutritionEngine";
 import { LaidDupPlan } from "../src/domain/LaidDupPlan";
-import { exerciseById } from "../src/lib/model";
+import { exerciseById, makeWorkout } from "../src/lib/model";
+
+test("Ориентир горизонтального жима не подменяет указанный хват или наклон в отдельных подходах", () => {
+  const profile = { longLevers: true, biacromialCm: 40.5 };
+  const bench = exerciseById("bench")!;
+  const [entry] = makeWorkout([bench.id]).exercises;
+  entry.execution = { benchAngle: 30 };
+  entry.sets[1].execution = { benchAngle: 0 };
+  entry.sets[2].execution = { benchAngle: 0, grip: "узкий" };
+  const cue = (index?: number) => BiomechanicsProfileStore.workoutCue(bench, profile, entry, index === undefined ? undefined : entry.sets[index]);
+  assert.doesNotMatch(cue(0)!, /см/);
+  assert.match(cue(1)!, /61 см/);
+  assert.doesNotMatch(cue(2)!, /см/);
+  assert.doesNotMatch(cue()!, /см/);
+  const [incline] = makeWorkout(["incline-db"]).exercises;
+  incline.sets[1].execution = { benchAngle: 45 };
+  const dbCue = (set?: typeof incline.sets[number]) => BiomechanicsProfileStore.workoutCue(exerciseById("incline-db"), profile, incline, set);
+  assert.match(dbCue(incline.sets[0])!, /30°/);
+  assert.doesNotMatch(dbCue(incline.sets[1])!, /30°/);
+  assert.doesNotMatch(dbCue()!, /30°/);
+  assert.equal(BiomechanicsProfileStore.workoutCue({ ...bench, custom: { familyId: bench.familyId, declaredZones: ["chest"] } }, profile, entry), null);
+});
 
 function memoryStorage() {
   const map = new Map<string, string>();
@@ -15,7 +36,7 @@ function memoryStorage() {
   };
 }
 
-test("BiomechanicsProfileStore persists longLevers and calculates 1.4-1.5x bench grip", () => {
+test("Профиль хранит замер и даёт ориентир только для обычного горизонтального жима", () => {
   const store = memoryStorage();
   assert.deepEqual(BiomechanicsProfileStore.read(store), DEFAULT_BIOMECHANICS_PROFILE);
 
@@ -23,14 +44,52 @@ test("BiomechanicsProfileStore persists longLevers and calculates 1.4-1.5x bench
   assert.deepEqual(saved, { longLevers: true, biacromialCm: 40 });
   assert.deepEqual(BiomechanicsProfileStore.optimalBenchGripCm(40), { min: 56, max: 60 });
 
+  assert.equal(BiomechanicsProfileStore.flatBenchGripReferenceCm(40.5), 61);
+  for (const width of [null, 29, 61, NaN, Infinity]) assert.equal(BiomechanicsProfileStore.flatBenchGripReferenceCm(width), null);
   const benchCue = BiomechanicsProfileStore.techniqueCue(exerciseById("bench"), saved);
-  assert.ok(benchCue && benchCue.includes("56–60 см"));
-
-  const squatCue = BiomechanicsProfileStore.techniqueCue(exerciseById("squat"), saved);
-  assert.ok(squatCue && squatCue.includes("25°"));
+  assert.match(benchCue!, /около 60 см/);
+  assert.doesNotMatch(benchCue!, /оптимальн|безопасн|локти \d/i);
+  const incline = BiomechanicsProfileStore.techniqueCue(exerciseById("incline-bar"), saved);
+  assert.match(incline!, /наклонной/i);
+  assert.doesNotMatch(incline!, /см|1,5×/);
+  assert.equal(BiomechanicsProfileStore.techniqueCue(exerciseById("close-grip-bench"), saved), null);
+  assert.equal(BiomechanicsProfileStore.trySave(saved, null), null);
+  assert.equal(BiomechanicsProfileStore.trySave(saved, { ...store, setItem() { throw new Error("quota"); } }), null);
 
   // Off by default -> null
   assert.equal(BiomechanicsProfileStore.techniqueCue(exerciseById("bench"), DEFAULT_BIOMECHANICS_PROFILE), null);
+});
+
+test("Подсказки зависят от варианта и опоры, а не от одного признака длинных конечностей", () => {
+  const profile = { longLevers: true, biacromialCm: 40 };
+  const cue = (id: string) => {
+    const exercise = exerciseById(id);
+    assert.ok(exercise, id);
+    const text = BiomechanicsProfileStore.techniqueCue(exercise, profile);
+    assert.ok(text, id);
+    assert.doesNotMatch(text, /60 см|глубоком растяжении|0,5 с|25°/);
+    return text;
+  };
+  assert.match(cue("squat"), /стоп.*колени/i);
+  assert.match(cue("deadlift-bar"), /середин.*стоп/);
+  assert.doesNotMatch(cue("deadlift-bar"), /сумо|трэп|разгрузк/);
+  assert.match(cue("rdl"), /слегка согнут/);
+  assert.match(cue("db-rdl"), /гантел/i);
+  assert.match(cue("deadlift-stiff"), /почти прям/);
+  assert.match(cue("legpress"), /таз.*спинк/);
+  assert.match(cue("legcurl-seated"), /ось.*колен/);
+  assert.match(cue("legcurl-prone"), /таз.*опор/);
+  assert.match(cue("dip-weighted"), /не провисай/i);
+  assert.match(cue("flat-db-press"), /гантел/i);
+  assert.match(cue("incline-db"), /наклон/i);
+  for (const id of ["row-chest-supported", "hammer-row-machine"]) assert.match(cue(id), /грудь.*опор/);
+  for (const id of ["row-bent-bar", "row-yates", "t-bar-row", "landmine-row"]) {
+    assert.match(cue(id), /наклон/);
+    assert.doesNotMatch(cue(id), /упор|подушк|перед ногами/);
+  }
+  assert.match(cue("db-row"), /свободной рукой/);
+  assert.match(cue("meadows-row"), /не разворачивай/i);
+  assert.match(cue("row"), /раскач/);
 });
 
 test("AdaptiveNutritionEngine weeklyCheckIn detects lean bulk NEAT plateau, optimal lean bulk, and too-fast gain", () => {

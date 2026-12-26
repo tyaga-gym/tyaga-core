@@ -22,6 +22,7 @@ export interface ChartPoint {
 export interface StrengthPoint {
   id: string;
   date: string;
+  createdAt?: string;
   max: number;
   e1rm: number;
   volume: number;
@@ -37,6 +38,31 @@ export class ProgressSeries {
     const values = points.map((point) => point.max);
     return lowerIsBetter ? Math.min(...values) : Math.max(...values);
   }
+  /** В отсортированном ряду записи без времени влияют только на следующие дни,
+   * а записи с одинаковой отметкой времени получают общую базу для рекорда. */
+  static previousBests(points: readonly { date: string; createdAt?: string; value: number }[], lowerIsBetter = false) {
+    const best = (a: number | null, b: number) => a === null ? b : lowerIsBetter ? Math.min(a, b) : Math.max(a, b);
+    let date = "", stamp = NaN;
+    let all: number | null = null, beforeDay: number | null = null;
+    let timed: number | null = null, beforeStamp: number | null = null;
+    return points.map(point => {
+      if (point.date !== date) {
+        date = point.date;
+        beforeDay = timed = all;
+        stamp = NaN;
+      }
+      all = best(all, point.value);
+      const at = Date.parse(point.createdAt ?? "");
+      if (!Number.isFinite(at)) return beforeDay;
+      if (at !== stamp) {
+        beforeStamp = timed;
+        stamp = at;
+      }
+      timed = best(timed, point.value);
+      return beforeStamp;
+    });
+  }
+
   static metric(entry: WorkoutExercise) {
     const spec = exerciseForEntry(entry)?.recording;
     const kind = spec?.type === "duration"
@@ -54,15 +80,23 @@ export class ProgressSeries {
     } as const;
   }
 
-  /** Summarizes an ordered series from strength(); no comparison from a single session. */
+  /** В отсортированном ряду ID разрешает ничью для показа, но не для расчёта. */
+  static endpoints<T extends Pick<StrengthPoint, "id" | "date" | "createdAt" | "max">>(points: readonly T[]) {
+    const first = points[0];
+    const last = points.at(-1);
+    const latest = last && points.every(p => p === last || AnalyticsFacts.precedes(p, last)) ? last : undefined;
+    const change = latest && points.length > 1 && points.every(p => p === first || AnalyticsFacts.precedes(first, p))
+      ? latest.max - first.max : null;
+    return { latest, change };
+  }
+
   static summary(entry: WorkoutExercise, points: StrengthPoint[]) {
     const metric = this.metric(entry);
-    const first = points[0];
-    const latest = points.at(-1);
+    const { latest, change } = this.endpoints(points);
     return {
       ...metric,
       best: this.best(points, metric.lowerIsBetter),
-      change: first && latest && points.length > 1 ? latest.max - first.max : null,
+      change,
       lastSessionE1rm: metric.e1rmEligible ? latest?.e1rm || null : null,
     };
   }
@@ -81,7 +115,7 @@ export class ProgressSeries {
       .sort(
         (a, b) =>
           a.date.localeCompare(b.date) ||
-          (a.createdAt ?? "").localeCompare(b.createdAt ?? "") ||
+          (Date.parse(a.createdAt ?? "") || 0) - (Date.parse(b.createdAt ?? "") || 0) ||
           a.id.localeCompare(b.id),
       )
       .flatMap((w) => {
@@ -110,6 +144,7 @@ export class ProgressSeries {
           {
             id: w.id,
             date: w.date,
+            createdAt: w.createdAt,
             max: best.value,
             reps:
               spec?.type === "duration"

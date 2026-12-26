@@ -156,7 +156,7 @@ export class PendingWorkouts {
    * Отказ сервера (4xx) повторять молча нельзя: он останется в очереди с понятной ошибкой.
    */
   static isRetryable(error: unknown) {
-    if (!(error instanceof Error) || error.name === "AbortError") return false;
+    if (!(error instanceof Error) || error.name === "AbortError" || (error as { deviceWriteFailed?: boolean }).deviceWriteFailed) return false;
     const status = (error as { status?: unknown }).status;
     return typeof status !== "number" || status === 408 || status === 429 || status >= 500;
   }

@@ -125,12 +125,12 @@ export class BiomechanicalMuscleAgent {
             {
               id: "elbows-tucked",
               label: "Прижаты 15–30° (широчайшие)",
-              executionPatch: { grip: "narrow neutral tucked 20°" },
+              executionPatch: { shoulderPlaneDeg: 20 },
             },
             {
               id: "elbows-flared",
               label: "Разведены 60–75° (верх спины)",
-              executionPatch: { grip: "wide pronated flared 70°" },
+              executionPatch: { shoulderPlaneDeg: 70 },
             },
           ],
         });
@@ -302,8 +302,8 @@ export class BiomechanicalMuscleAgent {
 
     // 3. Hammer Strength Iso-Lateral High Row (TC4)
     if (/(high row|верхн.*тяга.*хаммер|iso-?lateral.*high.*row)/.test(full)) {
-      const neutral = /(нейтр|neutral|узк|narrow)/.test(full);
-      const wide = /(широк|wide|flared|развед)/.test(full);
+      const neutral = /(нейтр|neutral)/.test(full);
+      const wide = /(flared|развед|локти в стороны)/.test(full);
       return {
         canonicalSlug: "hammer-strength-iso-lateral-high-row",
         displayName: trimmed || "Hammer Strength Iso-Lateral High Row",
@@ -401,10 +401,10 @@ export class BiomechanicalMuscleAgent {
       !/(станов|deadlift|румын|rdl|жим|press|присед|squat|\bcurls?\b|сгибан.*рук|молот)/.test(full);
     if (isRowQuery) {
       const hasVector = /(верхн|сверх|high|low|сниз|горизонт|к поясу|к груди|pulldown|подтяг)/.test(full);
-      const hasPlane = /(узк|narrow|прижат|tuck|широк|wide|развед|flared|нейтр|neutral|\d{2}\s*°)/.test(full);
-      const isSupported = /(упор|груд|хаммер|hammer|тренаж|machine|chest)/.test(full);
-      const isFlared = /(широк|wide|развед|flared|к груди)/.test(full);
-      const isTucked = /(узк|narrow|прижат|tuck|к поясу|нейтр|neutral)/.test(full);
+      const isSupported = /(упор|хаммер|hammer|тренаж|machine|chest.support)/.test(full);
+      const isFlared = /(развед|flared|локти в стороны)/.test(full);
+      const isTucked = /(прижат|tuck|локти ближе к корпусу)/.test(full);
+      const hasPlane = isTucked !== isFlared;
       const missing: ClarifyingParam[] = [];
       if (!hasVector) missing.push("pullVector");
       if (!hasPlane) missing.push("shoulderPlaneDeg");
@@ -415,7 +415,7 @@ export class BiomechanicalMuscleAgent {
         displayName: trimmed || "Тяга в тренажёре",
         rationale:
           missing.length > 0
-            ? "Предварительная оценка тягового движения: уточни вектор рукоятей и угол локтей в 1 клик для точного баланса широчайших и верха спины."
+            ? "Предварительная оценка тяги. Уточни направление движения и положение локтей: один хват не определяет мышечный акцент."
             : isTucked
               ? "Сагиттальная тяга с прижатыми локтями акцентирует широчайшие и большую круглую мышцу."
               : "Тяга с отведёнными локтями и ретракцией лопаток смещает фокус на верх спины и заднюю дельту.",

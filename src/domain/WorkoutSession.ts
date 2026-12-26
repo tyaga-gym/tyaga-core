@@ -1,5 +1,6 @@
-import { normalizeWorkoutEntry } from "../lib/catalog";
+import { entryName, exerciseForEntry, normalizeWorkoutEntry } from "../lib/catalog";
 import { AnalyticsFacts } from "./AnalyticsFacts";
+import { SetCompleteness } from "./SetCompleteness";
 import type { Workout, WorkoutExercise } from "../lib/types";
 export class WorkoutSession {
   constructor(private workout: Workout) {}
@@ -23,11 +24,16 @@ export class WorkoutSession {
    */
   withoutUnperformed(): { workout: Workout; removed: number } {
     const performed = this.workout.exercises.filter((e) => e.sets.some((s) => s.done));
-    // Неотмеченные подходы без введённых повторов (пустые строки) в журнал не уходят: сервер требует повторы ≥ 1.
+    // Do not save empty placeholders or invent assistance/duration; keep DUP stop-set provenance.
     const exercises = performed.map((e) => {
-      const kept = e.sets.filter((s) => s.done || s.reps >= 1 || s.droppedBy === "stop_set");
+      const definition = exerciseForEntry(e);
+      const recording = definition?.recording;
+      const kept = e.sets.filter((s) => s.done || s.droppedBy === "stop_set" || (
+        (recording?.type === "duration" ? SetCompleteness.validDuration(s.durationSeconds) : s.reps >= 1) &&
+        (recording?.loadMode !== "assisted_bodyweight" || s.assistanceKg !== undefined)
+      ));
       const trimmed = kept.length === e.sets.length ? e : { ...e, sets: kept };
-      return normalizeWorkoutEntry(trimmed);
+      return normalizeWorkoutEntry(trimmed, definition);
     });
     const unchanged =
       exercises.length === this.workout.exercises.length &&
@@ -38,6 +44,11 @@ export class WorkoutSession {
     };
   }
   completedWithDuration(minutes: number): Workout {
+    for (const entry of this.workout.exercises) {
+      if (exerciseForEntry(entry)?.recording.type !== "duration") continue;
+      const invalid = entry.sets.findIndex(s => s.done && !SetCompleteness.validDuration(s.durationSeconds));
+      if (invalid !== -1) throw new Error(`${entryName(entry)}, подход ${invalid + 1}: ${SetCompleteness.message("duration")}`);
+    }
     if (!this.completedWorkingSets)
       throw new Error("Отметь хотя бы один выполненный рабочий подход.");
     if (!Number.isFinite(minutes))

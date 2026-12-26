@@ -41,6 +41,10 @@ function addRegion(
  * axialLoadMultiplier, stretchScore и SFR строго из физического KinematicDescriptor.
  */
 export class KinematicMuscleSolver {
+  static isHorizontalRow({ actions }: KinematicDescriptor) {
+    return (actions.elbow_flexion ?? 0) > 0 && (actions.scapular_retraction ?? 0) >= 0.4 && !actions.shoulder_adduction_frontal;
+  }
+
   /** Мгновенное (<0.1 мс) наложение параметров техники ExecutionProfile поверх базового дескриптора. */
   static applyExecutionProfile(
     base: KinematicDescriptor,
@@ -60,7 +64,7 @@ export class KinematicMuscleSolver {
         next.actions.shoulder_flexion = Math.max(next.actions.shoulder_flexion ?? 0, 0.9);
         next.actions.shoulder_abduction = Math.max(next.actions.shoulder_abduction ?? 0, 0.5);
         next.actions.shoulder_horizontal_adduction = 0.45;
-      } else if (next.geometry.benchAngleDeg <= 45 && (next.actions.shoulder_horizontal_adduction ?? 0) > 0) {
+      } else if (next.geometry.benchAngleDeg < 55 && (next.actions.shoulder_horizontal_adduction ?? 0) > 0) {
         next.actions.shoulder_horizontal_adduction = Math.max(next.actions.shoulder_horizontal_adduction ?? 0, 0.9);
         delete next.actions.shoulder_flexion;
         delete next.actions.shoulder_abduction;
@@ -71,14 +75,11 @@ export class KinematicMuscleSolver {
       next.geometry.torsoAngleDeg = clamp(Math.round(exec.torsoAngle), 0, 90);
     }
 
-    if (exec.rom) {
-      next.profile.rom = exec.rom;
-      if (exec.rom === "lengthened_partial") next.profile.peakTorqueZone = "lengthened";
-      if (exec.rom === "shortened_partial") next.profile.peakTorqueZone = "shortened";
-    }
+    // Амплитуда ограничивает пройденный участок, но не переносит пик внешнего момента.
+    if (exec.rom) next.profile.rom = exec.rom;
 
     const gripText = `${exec.grip ?? ""} ${exec.attachment ?? ""}`.toLowerCase();
-    if (gripText.trim()) {
+    if (gripText.trim() || exec.shoulderPlaneDeg !== undefined) {
       const isIsoCurl =
         (next.actions.elbow_flexion ?? 0) >= 0.8 &&
         (next.actions.shoulder_extension_sagittal ?? 0) < 0.4 &&
@@ -98,27 +99,19 @@ export class KinematicMuscleSolver {
           next.geometry.forearmRotation = "supinated";
         } else if (/(neutral|нейтр|v-grip|v-рук|молот|hammer|parallel|параллел|канат|rope)/.test(gripText)) {
           next.geometry.forearmRotation = "neutral";
-        } else if (/(pronat|прон|прям|overhand|wide|широк)/.test(gripText)) {
+        } else if (/(pronat|прон|прям|overhand)/.test(gripText)) {
           next.geometry.forearmRotation = "pronated";
         }
       }
 
-      // Плоскость локтей в тягах
-      const degMatch = gripText.match(/(\d{1,3})\s*°/);
-      if (degMatch) {
-        next.geometry.shoulderPlaneDeg = clamp(Number(degMatch[1]), 0, 90);
-      } else if (/(flared|развед|груд|chest|face|лиц|wide|широк)/.test(gripText)) {
-        next.geometry.shoulderPlaneDeg = 75;
-      } else if (/(tuck|прижат|пояс|waist|narrow|узк|v-grip)/.test(gripText)) {
-        next.geometry.shoulderPlaneDeg = 15;
-      }
-
-      // Если это горизонтальная тяга, синхронизируем веса действий при смене угла локтей
-      const isRow =
-        (next.actions.shoulder_extension_sagittal ?? 0) >= 0.5 ||
-        (next.actions.scapular_retraction ?? 0) >= 0.5 ||
-        (next.actions.shoulder_horizontal_abduction ?? 0) >= 0.5;
-      if (isRow && !(next.actions.shoulder_adduction_frontal ?? 0)) {
+      // Только явная траектория в тяге. «Широкий хват» и «скамья 30°» её не задают.
+      const isRow = KinematicMuscleSolver.isHorizontalRow(next);
+      const path = gripText.trim();
+      const degMatch = path.match(/^(\d{1,2})\s*°$/) ?? path.match(/(?:tucked|flared|локти)\s+(\d{1,2})\s*°/);
+      const plane = exec.shoulderPlaneDeg ?? (degMatch ? Number(degMatch[1]) : /flared|локти в стороны|разведённые локти/.test(path) ? 75
+        : /tucked|локти ближе к корпусу|прижатые локти/.test(path) ? 15 : undefined);
+      if (isRow && plane !== undefined && plane >= 0 && plane <= 90) {
+        next.geometry.shoulderPlaneDeg = plane;
         if (next.geometry.shoulderPlaneDeg >= 60) {
           next.actions.shoulder_horizontal_abduction = 0.9;
           next.actions.scapular_retraction = 0.95;

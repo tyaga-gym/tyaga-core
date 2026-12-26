@@ -1,10 +1,24 @@
 import { AnalyticsFacts } from "./AnalyticsFacts";
 import { DeloadEngine } from "./DeloadEngine";
-import { PersonalRecordsCalculator } from "./PersonalRecords";
+import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
+import { TrainingVolume } from "./TrainingVolume";
 import { calendarWeekday } from "./TrainingCalendar";
+import { progressKey } from "../lib/catalog";
 import type { Workout } from "../lib/types";
 
-export type BigLiftId = "squat" | "bench" | "deadlift" | "ohp";
+export const SBD_LIFTS = ["squat", "bench", "deadlift"] as const;
+export type SbdLiftId = (typeof SBD_LIFTS)[number];
+export const BIG_LIFTS = [...SBD_LIFTS, "ohp"] as const;
+export type BigLiftId = (typeof BIG_LIFTS)[number];
+
+export interface StrengthObservation {
+  id: BigLiftId;
+  date: string;
+  e1rmKg: number;
+  weightKg: number;
+  reps: number;
+  key: string;
+}
 
 export interface BigLiftStat {
   id: BigLiftId;
@@ -26,8 +40,10 @@ export interface TotalMilestone {
 
 export interface StrengthTotalSummary {
   lifts: Record<BigLiftId, BigLiftStat>;
+  /** Only a complete SBD has a total. A zero is the legacy empty sentinel for dashboard cards. */
   totalKg: number;
   countedLifts: number;
+  missingLifts: SbdLiftId[];
   relativeBw: number | null;
   milestone: TotalMilestone;
   shares: Record<"squat" | "bench" | "deadlift", number>;
@@ -42,13 +58,15 @@ export interface WeekdayPulse {
 
 const MILESTONES = [100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 700, 800, 900, 1000];
 
-// A title is editable; similarly named variants (front squat, close-grip bench)
-// are separate movements and must not qualify for the SBD total.
-export const LIFT_META: Record<BigLiftId, { label: string; short: string; ids: readonly string[] }> = {
-  squat: { label: "Присед", short: "Присед", ids: ["squat"] },
-  bench: { label: "Жим лёжа", short: "Жим", ids: ["bench"] },
-  deadlift: { label: "Становая", short: "Тяга", ids: ["deadlift-bar", "deadlift"] },
-  ohp: { label: "Армейский жим", short: "Жим стоя", ids: ["ohp-bar"] },
+const LIFT_IDS = new Map<string, BigLiftId>([
+  ["squat", "squat"], ["bench", "bench"], ["deadlift-bar", "deadlift"], ["deadlift", "deadlift"], ["ohp-bar", "ohp"],
+]);
+
+const LIFT_META: Record<BigLiftId, { label: string; short: string }> = {
+  squat: { label: "Присед", short: "Присед" },
+  bench: { label: "Жим лёжа", short: "Жим" },
+  deadlift: { label: "Становая тяга", short: "Тяга" },
+  ohp: { label: "Армейский жим", short: "Жим стоя" },
 };
 
 /**
@@ -56,6 +74,10 @@ export const LIFT_META: Record<BigLiftId, { label: string; short: string; ids: r
  * Чистая доменная логика без React и хранилищ.
  */
 export class StrengthTotal {
+  static liftId(exerciseId: string) {
+    return LIFT_IDS.get(exerciseId);
+  }
+
   static milestoneFor(totalKg: number): TotalMilestone {
     const clean = Math.max(0, Number.isFinite(totalKg) ? totalKg : 0);
     const nextKg = MILESTONES.find((m) => m > clean) ?? (Math.floor(clean / 100) + 1) * 100;
@@ -77,10 +99,14 @@ export class StrengthTotal {
     const s = lifts.squat.e1rmKg ?? 0;
     const b = lifts.bench.e1rmKg ?? 0;
     const d = lifts.deadlift.e1rmKg ?? 0;
-    const totalKg = Math.round((s + b + d) * 10) / 10;
-    const countedLifts = [lifts.squat.e1rmKg, lifts.bench.e1rmKg, lifts.deadlift.e1rmKg].filter((v) => v !== null && v > 0).length;
+    const missingLifts = SBD_LIFTS.filter((id) => {
+      const kg = lifts[id].e1rmKg;
+      return kg === null || !Number.isFinite(kg) || kg <= 0;
+    });
+    const countedLifts = SBD_LIFTS.length - missingLifts.length;
+    const totalKg = missingLifts.length ? 0 : OneRepMaxFormulas.round(s + b + d);
     const relativeBw =
-      bodyMassKg && bodyMassKg > 0 && totalKg > 0
+      bodyMassKg && Number.isFinite(bodyMassKg) && bodyMassKg > 0 && totalKg > 0
         ? Math.round((totalKg / bodyMassKg) * 100) / 100
         : null;
     const shares = {
@@ -92,39 +118,51 @@ export class StrengthTotal {
       lifts,
       totalKg,
       countedLifts,
+      missingLifts,
       relativeBw,
       milestone: StrengthTotal.milestoneFor(totalKg),
       shares,
     };
   }
 
-  static fromWorkouts(
-    workouts: readonly Workout[],
-    timeZone?: string,
-    bodyMassKg?: number | null,
-    now = new Date(),
-  ): StrengthTotalSummary {
-    const prs = new PersonalRecordsCalculator(
-      workouts.filter((w) => !DeloadEngine.isDeloadName(w.name)),
-      now,
-    ).calculateRecords(timeZone);
+  /** The four tracked movements, using the ordinary training e1RM rules (up to 12 reps). */
+  static observations(workouts: readonly Workout[], timeZone?: string, now = new Date(), through?: string): StrengthObservation[] {
+    const result: StrengthObservation[] = [];
+    for (const { workout, entry, set } of new AnalyticsFacts([...workouts], { now, timeZone, through }).sets()) {
+      const id = LIFT_IDS.get(entry.exerciseId);
+      if (!id || DeloadEngine.isDeloadName(workout.name)) continue;
+      const value = TrainingVolume.e1rm(set, entry);
+      if (value !== null) result.push({
+        id, date: workout.date, e1rmKg: OneRepMaxFormulas.round(value), weightKg: set.weight,
+        reps: set.reps, key: progressKey(entry, set),
+      });
+    }
+    return result;
+  }
+
+  static fromObservations(observations: readonly StrengthObservation[], bodyMassKg?: number | null): StrengthTotalSummary {
+    const best = new Map<BigLiftId, StrengthObservation>();
+    for (const p of observations) {
+      if (p.id !== "ohp" && p.reps > 10) continue; // Only the three-lift index uses this stricter window.
+      const previous = best.get(p.id);
+      // A repeated performance is not a new record (nor a new date for choosing a weighing).
+      if (!previous || p.e1rmKg > previous.e1rmKg || (p.e1rmKg === previous.e1rmKg && p.date < previous.date)) {
+        best.set(p.id, p);
+      }
+    }
     const lifts = {} as Record<BigLiftId, BigLiftStat>;
-    for (const id of ["squat", "bench", "deadlift", "ohp"] as const) {
-      const meta = LIFT_META[id];
-      const candidates = prs.filter((pr) => meta.ids.includes(pr.exerciseId) && pr.bestE1rm);
-      const best = candidates.sort((a, b) => (b.bestE1rm?.e1rm ?? 0) - (a.bestE1rm?.e1rm ?? 0))[0];
+    for (const id of BIG_LIFTS) {
+      const p = best.get(id);
       lifts[id] = {
-        id,
-        label: meta.label,
-        short: meta.short,
-        e1rmKg: best?.bestE1rm?.e1rm ?? null,
-        bestWeightKg: best?.bestE1rm?.weight ?? null,
-        bestReps: best?.bestE1rm?.reps ?? null,
-        date: best?.bestE1rm?.date ?? null,
-        progressKey: best?.key ?? null,
+        id, ...LIFT_META[id], e1rmKg: p?.e1rmKg ?? null, bestWeightKg: p?.weightKg ?? null,
+        bestReps: p?.reps ?? null, date: p?.date ?? null, progressKey: p?.key ?? null,
       };
     }
-    return StrengthTotal.summarize(lifts, bodyMassKg);
+    return this.summarize(lifts, bodyMassKg);
+  }
+
+  static fromWorkouts(workouts: readonly Workout[], timeZone?: string, bodyMassKg?: number | null, now = new Date()): StrengthTotalSummary {
+    return this.fromObservations(this.observations(workouts, timeZone, now), bodyMassKg);
   }
 
   static weekdayPulse(workouts: readonly Workout[], timeZone?: string, now = new Date()): WeekdayPulse {

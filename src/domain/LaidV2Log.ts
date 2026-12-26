@@ -38,15 +38,20 @@ export class LaidV2Log {
     return set.laidV2?.rirSource === "explicit" && numberIn(set.rir, 0, 10) ? set.rir : null;
   }
 
-  /** Observed RIR respecting v2 provenance (explicit-only on laidV2 sets, raw numeric RIR otherwise). */
+  /** Плановый RIR требует подтверждения. У обычной записи замер отдыха не меняет RIR. */
   static effectiveRir(set: Pick<SetEntry, "rir" | "laidV2">): number | null {
-    return set.laidV2 ? this.actualRir(set) : set.rir;
+    const log = set.laidV2;
+    if (!log) return set.rir ?? null;
+    // Free workouts write only timestamps and a same-exercise measured pause.
+    if (!log.plan && !log.rirSource && !log.suppressed && log.startedAt !== undefined &&
+        log.rest?.source === "measured" && log.rest.sameSeconds !== undefined && log.rest.sameSeconds === log.rest.globalSeconds &&
+        !log.rest.interveningWork) return set.rir ?? null;
+    return this.actualRir(set);
   }
 
   static working(entry: WorkoutExercise, set: SetEntry): boolean {
-    const rom = ExecutionIdentity.profile(entry, set)?.rom;
     return set.done && !set.warmup && (!set.kind || set.kind === "normal") && set.reps > 0 &&
-      (rom === undefined || rom === "full") && exerciseForEntry(entry)?.recording.type !== "duration";
+      ExecutionIdentity.supportsMax(entry, set) && exerciseForEntry(entry)?.recording.type !== "duration";
   }
 
   static mod(entry: WorkoutExercise, set: SetEntry, patch: { loadKg?: number; reps?: number; rir?: number; restSeconds?: number }, mode: V2SetMode): SetEntry {
@@ -97,6 +102,13 @@ export class LaidV2Log {
     const plan = set.laidV2?.plan;
     if (seconds === undefined || !plan || plan.role !== "top" || set.laidV2?.rest?.source !== "measured" || set.laidV2.rest.interveningWork) return false;
     return this.restClass(set) !== "short" && seconds <= plan.target.restSeconds * 2;
+  }
+
+  /** Вне DUP достаточно одной метки из черновика — последней галочки перед явным стартом. */
+  static beginAfter(endedAt: number, now: number): V2SetLog | undefined {
+    if (!intIn(endedAt, 1, now) || now - endedAt > MAX_REST * 1000) return;
+    const sameSeconds = Math.round((now - endedAt) / 1000);
+    return { startedAt: now, rest: { source: "measured", sameSeconds, globalSeconds: sameSeconds } };
   }
 
   /** Invoked by an explicit start tap. Timer deadlines and done→done gaps are never used. */

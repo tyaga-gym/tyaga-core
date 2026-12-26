@@ -1,4 +1,4 @@
-import type { Draft } from "../lib/draft";
+import type { Draft, DraftRestRecommendation } from "../lib/draft";
 import { SessionTelemetry } from "./SessionTelemetry";
 
 type RestTime = Pick<Draft, "restUntil" | "pausedRest" | "restStartedAt" | "restPlannedSec">;
@@ -59,15 +59,36 @@ export class WorkoutRestTimer {
     return "overtime_mild";
   }
 
-  static start(draft: Draft, seconds: number, now: number, focus?: RestFocus): Draft {
-    return {
-      ...draft,
+  /** Persist display data only, not planner internals or a reference to a mutable result. */
+  static normalizeRecommendation(value: unknown): DraftRestRecommendation | undefined {
+    if (!value || typeof value !== "object") return;
+    const { seconds, label, reason } = value as Partial<DraftRestRecommendation>;
+    if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 1 || seconds > 600 ||
+        typeof label !== "string" || label.length > 80 || !label.trim() ||
+        (reason !== undefined && (typeof reason !== "string" || reason.length > 240 || !reason.trim()))) return;
+    return { seconds, label, ...(reason === undefined ? {} : { reason }) };
+  }
+
+  /** A replacement never inherits the previous set's advice. */
+  private static replace(draft: Draft, timer: RestTime & Pick<Draft, "restFocus" | "restSourceSetId">,
+    recommendation?: DraftRestRecommendation): Draft {
+    const next = { ...draft, ...timer };
+    const hint = next.restSourceSetId && this.normalizeRecommendation(recommendation);
+    if (hint) next.restRecommendation = hint;
+    else delete next.restRecommendation;
+    return next;
+  }
+
+  static start(draft: Draft, seconds: number, now: number, focus?: RestFocus, sourceSetId?: string,
+    recommendation?: DraftRestRecommendation): Draft {
+    return this.replace(draft, {
       restUntil: now + seconds * 1000,
       pausedRest: null,
       restStartedAt: now,
       restPlannedSec: Math.max(1, Math.round(seconds)),
       restFocus: focus,
-    };
+      restSourceSetId: sourceSetId,
+    }, recommendation);
   }
 
   /** A suggestion applies to the next set only; it must not shorten or unpause its current rest. */
@@ -76,9 +97,9 @@ export class WorkoutRestTimer {
       return this.start(draft, seconds, now, focus);
     }
     if (draft.pausedRest !== null) {
-      return draft.pausedRest >= seconds ? draft : { ...draft, pausedRest: seconds };
+      return draft.pausedRest >= seconds ? draft : this.replace(draft, { restUntil: null, pausedRest: seconds, restFocus: focus, restSourceSetId: draft.restSourceSetId });
     }
-    return (draft.restUntil ?? -Infinity) >= now + seconds * 1000 ? draft : this.start(draft, seconds, now, focus);
+    return (draft.restUntil ?? -Infinity) >= now + seconds * 1000 ? draft : this.start(draft, seconds, now, focus, draft.restSourceSetId);
   }
 
   static shift(draft: Draft, seconds: number, now: number): Draft {
@@ -100,12 +121,26 @@ export class WorkoutRestTimer {
     if (remaining === 0) return draft;
     return draft.pausedRest === null
       ? { ...draft, restUntil: null, pausedRest: remaining }
-      : this.start(draft, remaining, now, draft.restFocus);
+      : { ...draft, restUntil: now + remaining * 1000, pausedRest: null };
   }
 
   static stop(draft: Draft): Draft {
-    return draft.restUntil === null && draft.pausedRest === null && !draft.restStartedAt
+    const { restUntil, pausedRest, restStartedAt, restPlannedSec, restFocus, restSourceSetId, restRecommendation } = draft;
+    return restUntil === null &&
+      pausedRest === null &&
+      !restStartedAt &&
+      !restPlannedSec &&
+      restFocus === undefined &&
+      restSourceSetId === undefined &&
+      restRecommendation === undefined
       ? draft
-      : { ...draft, restUntil: null, pausedRest: null, restStartedAt: null, restPlannedSec: null };
+      : this.replace(draft, {
+          restUntil: null,
+          pausedRest: null,
+          restStartedAt: null,
+          restPlannedSec: null,
+          restFocus: undefined,
+          restSourceSetId: undefined,
+        });
   }
 }

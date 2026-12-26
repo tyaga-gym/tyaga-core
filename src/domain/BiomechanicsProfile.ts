@@ -1,9 +1,10 @@
-import type { Exercise } from "../lib/types";
+import type { Exercise, SetEntry, WorkoutExercise } from "../lib/types";
+import { ExecutionIdentity } from "./ExecutionIdentity";
 
 export interface BiomechanicsProfile {
-  /** Длинные костные рычаги (высокий рост / длинные конечности): включает короткие подсказки по технике. */
+  /** Выбранный атлетом режим, а не оценка пропорций по росту. */
   longLevers: boolean;
-  /** Биакромиальная ширина плеч в см (опционально, 30–60 см) для расчёта оптимального хвата 1,4–1,5×. */
+  /** Биакромиальная ширина плеч в см (опционально, 30–60 см). */
   biacromialCm: number | null;
 }
 
@@ -17,7 +18,11 @@ const STORAGE_KEY = "tyaga-biomechanics-profile-v1";
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
 function defaultStorage(): StorageLike | null {
-  return typeof localStorage === "undefined" ? null : localStorage;
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
 }
 
 function normalizeBiacromial(v: unknown): number | null {
@@ -53,22 +58,35 @@ export class BiomechanicsProfileStore {
     storage: StorageLike | null = defaultStorage(),
     accountId?: string,
   ): BiomechanicsProfile {
-    const clean: BiomechanicsProfile = {
-      longLevers: Boolean(next.longLevers),
-      biacromialCm: normalizeBiacromial(next.biacromialCm),
-    };
+    return this.trySave(next, storage, accountId) ?? this.read(storage, accountId);
+  }
+
+  /** Только успешная локальная запись запускает синхронизацию настроек. */
+  static trySave(
+    next: BiomechanicsProfile,
+    storage: StorageLike | null = defaultStorage(),
+    accountId?: string,
+  ): BiomechanicsProfile | null {
+    if (!storage) return null;
+    const clean = { longLevers: next.longLevers === true, biacromialCm: normalizeBiacromial(next.biacromialCm) };
+    if (next.biacromialCm !== null && clean.biacromialCm === null) return null;
     try {
-      storage?.setItem(BiomechanicsProfileStore.key(accountId), JSON.stringify(clean));
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("tyaga:biomechanics-profile-change"));
-      }
+      storage.setItem(this.key(accountId), JSON.stringify(clean));
     } catch {
-      // Ignore storage quota / private mode failures
+      return null;
     }
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("tyaga:biomechanics-profile-change"));
     return clean;
   }
 
-  /** Оптимальная ширина хвата в жиме лёжа по Noteboom et al. (2024): 1,4–1,5× биакромиальной ширины. */
+  /** Один из вариантов для горизонтальной скамьи, не индивидуальный оптимум.
+   * Noteboom et al. (2024): https://doi.org/10.3389/fphys.2024.1393235 */
+  static flatBenchGripReferenceCm(biacromialCm: number | null): number | null {
+    const width = normalizeBiacromial(biacromialCm);
+    return width === null ? null : Math.round(width * 1.5);
+  }
+
+  /** @deprecated Совместимость с первым клиентом. В подсказках используй flatBenchGripReferenceCm. */
   static optimalBenchGripCm(biacromialCm: number | null): { min: number; max: number } | null {
     const clean = normalizeBiacromial(biacromialCm);
     if (clean === null) return null;
@@ -78,7 +96,27 @@ export class BiomechanicsProfileStore {
     };
   }
 
-  /** Короткая 1-строчная подсказка техники для длиннорычажного атлета (null, если режим выключен). */
+  /** В зале подсказка относится к выбранному подходу, в списке — ко всей карточке. */
+  static workoutCue(exercise: Exercise | undefined, profile: BiomechanicsProfile, entry: WorkoutExercise, selected?: SetEntry): string | null {
+    if (!profile.longLevers || !exercise || exercise.custom || exercise.source || exercise.provenance.reviewStatus !== "editorial") return null;
+    if (exercise.id === "db-row" && (selected ? [selected] : entry.sets).some(s => ExecutionIdentity.profile(entry, s)?.elbowPath === "flared")) {
+      return "Упрись свободной рукой. Сохраняй выбранную траекторию локтя, не разворачивая корпус.";
+    }
+    if (exercise.id === "bench" || exercise.id === "incline-db") {
+      const rows = selected ? [selected] : entry.sets.filter(s => !s.droppedBy);
+      const executions = rows.length ? rows.map(s => ExecutionIdentity.profile(entry, s)) : [entry.execution];
+      if (exercise.id === "incline-db") {
+        if (executions.some(e => (e?.benchAngle ?? 30) !== 30)) {
+          return "Учитывай выбранный наклон скамьи. Опускай гантели до комфортной для плеч глубины.";
+        }
+      } else if (executions.some(e => (e?.benchAngle ?? 0) !== 0 || e?.grip?.trim())) {
+        return "Хват и наклон скамьи выбирай для своего варианта жима. Ориентир для стандартного жима здесь не применяется.";
+      }
+    }
+    return this.techniqueCue(exercise, profile);
+  }
+
+  /** Короткая подсказка для варианта из каталога. */
   static techniqueCue(
     exercise: Pick<Exercise, "id" | "familyId" | "equipment"> | undefined,
     profile?: BiomechanicsProfile,
@@ -88,38 +126,56 @@ export class BiomechanicsProfileStore {
     if (!resolved.longLevers || !exercise) return null;
     const { id, familyId } = exercise;
 
-    if (id === "bench" || id === "incline-bar") {
-      const grip = BiomechanicsProfileStore.optimalBenchGripCm(resolved.biacromialCm);
-      return grip
-        ? `Хват ${grip.min}–${grip.max} см (1,4–1,5× плеч) · лопатки сведены · локти 45–60°`
-        : "Хват 1,4–1,5× ширины плеч · лопатки сведены · локти 45–60°, без отбива";
+    if (id === "bench") {
+      const grip = this.flatBenchGripReferenceCm(resolved.biacromialCm);
+      return grip === null
+        ? "Выбери удобный хват. Опускай гриф подконтрольно, без отбива от груди."
+        : `Ориентир хвата на горизонтальной скамье: около ${grip} см между руками (1,5× ширины плеч). Это не персональная норма.`;
+    }
+    if (id === "incline-bar") {
+      return "На наклонной скамье подбери хват отдельно. Не переноси ширину из горизонтального жима автоматически.";
     }
 
-    if (id === "squat") {
-      return "Каблук/штангетки + стойка шире, носки ~25° · колени вперёд · опускание 2–3 с";
+    // A preference is not a measurement of femur length, mobility or shoulder range.
+    // Keep the logged variant: changing the support or implement changes the movement.
+    switch (id) {
+      case "squat":
+        return "Подбери стойку, в которой стопы остаются на полу, а колени идут по направлению носков";
+      case "deadlift-bar":
+        return "Поставь гриф над серединой стопы. Перед отрывом натяни гриф и веди его близко к ногам";
+      case "rdl":
+      case "db-rdl":
+        return `Отводи таз назад, колени слегка согнуты. Держи ${id === "db-rdl" ? "гантели" : "гриф"} близко к ногам, не тянись к полу`;
+      case "deadlift-stiff":
+        return "Колени почти прямые. Останови наклон, когда дальше опускать гриф получается только за счёт спины";
+      case "legpress":
+        return "Настрой сиденье так, чтобы в нижней точке таз не отрывался от спинки";
+      case "incline-db":
+        return "Проверь наклон скамьи (30° для этого варианта). Опускай гантели до комфортной для плеч глубины";
+      case "flat-db-press":
+        return "Удерживай лопатки на скамье. Не опускай гантели ниже, чем можешь контролировать";
+      case "dip-weighted":
+        return "Подбери комфортную для плеч глубину. Не провисай внизу и не раскачивай груз";
+      case "legcurl-seated":
+        return "Настрой сиденье так, чтобы ось тренажёра была на уровне коленного сустава. Зафиксируй бёдра под валиком";
+      case "legcurl-prone":
+        return "Сгибай колени, удерживая таз на опоре. Не помогай себе прогибом поясницы";
+      case "row-chest-supported":
+      case "hammer-row-machine":
+        return "Настрой тренажёр так, чтобы дотягиваться до рукоятей, не отрывая грудь от опоры";
+      case "db-row":
+        return "Упрись свободной рукой. Тяни локоть вдоль корпуса, не разворачивая плечи";
+      case "row-single-cable":
+      case "meadows-row":
+        return "Не разворачивай корпус за рабочей рукой. Сохраняй одинаковую амплитуду справа и слева";
+      case "row-bent-bar":
+      case "row-yates":
+      case "t-bar-row":
+      case "landmine-row":
+        return "Сохраняй наклон корпуса от повтора к повтору. Не выпрямляйся, чтобы дотянуть вес";
     }
-
-    if (id === "deadlift-bar") {
-      return "Длинные рычаги: проверь стойку сумо или трэп-гриф для разгрузки поясницы";
-    }
-
-    if (id === "rdl" || id === "db-rdl" || id === "deadlift-stiff") {
-      return "Эксцентрика 2–3 с и пауза 0,5 с в растяжении бицепса бедра, таз строго назад";
-    }
-
-    if (
-      id === "legpress" ||
-      id === "incline-db" ||
-      id === "flat-db-press" ||
-      id === "dip-weighted" ||
-      id === "legcurl-seated" ||
-      id === "legcurl-prone"
-    ) {
-      return "Полная амплитуда: подконтрольно 2–3 с вниз + пауза 0,5 с в глубоком растяжении";
-    }
-
     if (familyId === "horizontal-row" || familyId === "horizontal-row-free") {
-      return "Упор грудью или строгий нейтральный корпус — не перегружай поясницу перед ногами";
+      return "Тяни без раскачивания корпуса. Выбирай амплитуду, которую можешь повторить без рывка";
     }
 
     return null;
