@@ -50,6 +50,24 @@ export function isCalendarDate(value: string): boolean {
   const date = new Date(value + "T12:00:00Z");
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
+export interface DateWindow { from: string; through: string }
+
+/** Даты журнала не являются UTC-моментами. На стыке года показываем оба года. */
+export function dateWindowLabel({ from, through }: DateWindow) {
+  const withYear = from.slice(0, 4) !== through.slice(0, 4);
+  const print = (date: string) => `${date.slice(8, 10)}.${date.slice(5, 7)}${withYear ? `.${date.slice(0, 4)}` : ""}`;
+  return `${print(from)}–${print(through)}`;
+}
+
+/** Не предупреждаем о двух IANA-именах одного и того же пояса (например, UTC и Etc/UTC). */
+export function differentTimeZones(profile?: string, device = browserTimeZone()): boolean {
+  if (!profile || profile === device) return false;
+  try {
+    const canonical = (zone: string) => new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone;
+    return canonical(profile) !== canonical(device);
+  } catch { return false; }
+}
+
 export function calendarWeek(date: string) {
   if (!isCalendarDate(date)) throw new RangeError("Некорректная календарная дата");
   const start = addCalendarDays(date, -((new Date(date + "T12:00:00Z").getUTCDay() + 6) % 7));

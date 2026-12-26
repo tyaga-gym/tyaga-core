@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EXERCISES } from "../src/lib/model";
+import { EXERCISES, exerciseById, makeWorkout } from "../src/lib/model";
+import { ExerciseSwap } from "../src/domain/ExerciseSwap";
 import {
   ALL_BIOMECH_PROFILES_V3,
   EXERCISE_PROFILES_V3,
@@ -22,6 +23,30 @@ const HOUR_MS = 3_600_000;
 
 const guard = new JointGuardEngine();
 const audit = new HypertrophyAuditEngine(guard);
+
+test("Быстрая замена при дискомфорте не переписывает факты, начатые подходы и план DUP", () => {
+  const [entry] = makeWorkout(["bench"]).exercises;
+  entry.supersetId = "pair";
+  entry.execution = { grip: "узкий" };
+  entry.sets[0].weight = 80;
+  const before = structuredClone(entry);
+  for (const id of ["incline-bar", "flat-db-press", "pullup-assisted"]) {
+    const result = ExerciseSwap.forDiscomfort(entry, exerciseById(id)!)!;
+    assert.equal(result.exerciseId, id);
+    assert.equal(result.supersetId, "pair");
+    assert.equal(result.execution, undefined);
+    assert.deepEqual(result.sets.map(s => s.id), entry.sets.map(s => s.id));
+    assert.ok(result.sets.every(s => !s.done && !s.weight && !s.reps && s.rir === null && s.assistanceKg === undefined));
+  }
+  assert.deepEqual(entry, before);
+  const target = exerciseById("flat-db-press")!;
+  for (const patch of [{ done: true }, { warmup: true, done: true }, { laidV2: { startedAt: NOW } },
+    { laidV2: { suppressed: true } }, { droppedBy: "stop_set" as const }]) {
+    const started = structuredClone(entry);
+    Object.assign(started.sets[0], patch);
+    assert.equal(ExerciseSwap.forDiscomfort(started, target), null);
+  }
+});
 
 test("Catalog V3 covers all exercises in EXERCISES with zero missing IDs", () => {
   assert.equal(ALL_BIOMECH_PROFILES_V3.length, EXERCISES.length);
@@ -109,18 +134,13 @@ test("TC4: Family filter excludes unrelated shrugs for row-bent-bar and ranks ca
   const elbowLogs: JointPainLog[] = [{ zone: "elbow", severity: 2, timestamp: NOW - DAY_MS }];
   assert.equal(guard.evaluateExerciseSafety("skullcrusher-ez", elbowLogs, true, NOW).action, "block_swap_required");
 
-  const triSwaps = guard.recommendSwap("skullcrusher-ez", 40, elbowLogs, true, NOW, STANDARD_GYM_INVENTORY_ADAPTER, 3);
-  assert.equal(triSwaps[0].targetExerciseId, "extension-overhead-cable");
-  assert.equal(triSwaps[0].score, 0.666);
-  assert.equal(triSwaps[0].estimatedWorkingWeightKg, 22.5);
-
-  assert.equal(triSwaps[1].targetExerciseId, "extension-v-pushdown");
-  assert.equal(triSwaps[1].score, 0.1853);
-  assert.equal(triSwaps[1].estimatedWorkingWeightKg, 27.5);
-
-  assert.equal(triSwaps[2].targetExerciseId, "triceps-push");
-  assert.equal(triSwaps[2].score, 0.1823);
-  assert.equal(triSwaps[2].estimatedWorkingWeightKg, 25);
+  const triSwaps = guard.recommendSwap("skullcrusher-ez", 40, elbowLogs, true, NOW, STANDARD_GYM_INVENTORY_ADAPTER, 4);
+  assert.deepEqual(triSwaps.map((s) => [s.targetExerciseId, s.score, s.estimatedWorkingWeightKg]), [
+    ["extension-overhead-cable", 0.666, 22.5],
+    ["french-press-cable", 0.666, 22.5],
+    ["extension-v-pushdown", 0.1853, 27.5],
+    ["triceps-push", 0.1823, 25],
+  ]);
 });
 
 test("TC5: DeloadEngine v2 S5_pain contract applies 14-day window and 24-hour episode deduplication", () => {

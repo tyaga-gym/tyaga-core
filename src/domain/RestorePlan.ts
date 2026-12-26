@@ -2,6 +2,7 @@ import type { Exercise, Routine, Workout } from "../lib/types";
 import type { ImportedWorkout } from "./WorkoutImport";
 import { quantity } from "../lib/quantity";
 import { DateText } from "./DateText";
+import { workoutAliases } from "./WorkoutIdentity";
 import { LaidDupPlan } from "./LaidDupPlan";
 
 export type ExistingData = { workouts: Workout[]; routines: Routine[]; customExercises: Exercise[]; favorites: string[] };
@@ -67,16 +68,30 @@ const signature = (w: Shape) =>
  * с тем же идентификатором, поэтому «Отличаются» остаются в аккаунте как есть.
  */
 export class RestorePlan {
-  static workouts(incoming: ImportedWorkout[], existing: Workout[]): Tally {
-    const byId = new Map(existing.map((w) => [w.id, w]));
+  static prepareWorkouts(incoming: ImportedWorkout[], existing: Workout[]) {
+    return workoutAliases(incoming.flatMap(w => w.nativeId ? [w.nativeId] : []), existing.map(w => w.id));
+  }
+  static workouts(incoming: ImportedWorkout[], existing: Workout[], aliases?: ReadonlyMap<string, string>): Tally {
+    return this.workoutReview(incoming, existing, aliases).tally;
+  }
+  static workoutReview(incoming: ImportedWorkout[], existing: Workout[], aliases?: ReadonlyMap<string, string>) {
+    const conflicts: ImportedWorkout[] = [];
+    const byId = new Map<string, Shape>(existing.map((w) => [w.id, w]));
     const tally: Tally = { total: incoming.length, added: 0, same: 0, differs: 0 };
     for (const w of incoming) {
-      const have = w.nativeId ? byId.get(w.nativeId) : undefined;
-      if (!have) tally.added++;
-      else if (signature(have as unknown as Shape) === signature(w as unknown as Shape)) tally.same++;
-      else tally.differs++;
+      const id = w.nativeId;
+      const key = id && !byId.has(id) ? aliases?.get(id) ?? id : id;
+      const have = key ? byId.get(key) : undefined;
+      if (!have) {
+        tally.added++;
+        if (key) byId.set(key, w);
+      } else if (signature(have) === signature(w)) tally.same++;
+      else {
+        tally.differs++;
+        conflicts.push(w);
+      }
     }
-    return tally;
+    return { tally, conflicts };
   }
 
   private static byKey<T>(incoming: T[], existing: T[], key: (item: T) => string, same: (a: T, b: T) => boolean): Tally {

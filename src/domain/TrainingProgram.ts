@@ -1,3 +1,4 @@
+import { targetVolumeRoles } from "./TargetVolumeRoles";
 import { BiomechanicsProfileStore } from "./BiomechanicsProfile";
 import { JointGuardEngine, JointPainStore } from "./JointGuardEngine";
 import { LaidV2Log } from "./LaidV2Log";
@@ -20,7 +21,6 @@ import {
   makeSets,
   normalizeWorkoutEntry,
   exerciseForEntry,
-  exerciseById,
   localDate,
 } from "../lib/model";
 import { MUSCLES } from "../data/muscles";
@@ -885,7 +885,7 @@ export class TrainingProgram {
     for (const routine of TrainingProgram.programV2())
       for (const entry of routine.exercises) {
         const count = entry.sets.filter((s) => !s.warmup).length;
-        for (const zone of exerciseById(entry.exerciseId)?.primary ?? [])
+        for (const zone of targetVolumeRoles(exerciseForEntry(entry)).primary)
           totals[zone] += count;
       }
     return totals;

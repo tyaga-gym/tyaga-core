@@ -75,7 +75,10 @@ test("session comparison isolates grip overrides, including within a single exer
   const prior = workout("prior");
   const narrow = { ...press("narrow", 110), execution: { grip: "узкий" } };
   const current = workout("current", "2026-01-02", narrow);
-  assert.equal(SessionComparison.compare(current, [prior], "UTC"), null);
+  const first = SessionComparison.compare(current, [prior], "UTC");
+  assert.equal(first?.exercises.length, 0);
+  assert.equal(first?.baselines[0].currentLabel, "110 × 5");
+  assert.equal(first?.previousId, undefined);
   current.exercises[0].sets.push(press("normal", 85));
   const compared = SessionComparison.compare(current, [prior], "UTC");
   assert.equal(compared?.exercises.length, 1);

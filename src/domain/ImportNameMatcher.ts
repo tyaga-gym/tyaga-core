@@ -81,6 +81,8 @@ const RULES: Rule[] = [
   { id: "curl-preacher-ez", names: ["preacher curl"], equipment: ["ez bar", "ez curl bar"], bare: false },
   { id: "curl-preacher-ez", names: ["preacher curl"], equipment: ["barbell", "dumbbell", "machine"], variant: true },
   { id: "triceps-push", names: ["triceps pushdown", "tricep pushdown", "triceps push down", "pushdown"], equipment: ["cable", "machine"], bare: true },
+  { id: "french-press-cable", names: ["french press"], equipment: ["cable"] },
+  { id: "french-press-cable", names: ["cable french press", "французский жим в блоке", "французский жим на блоке", "французский жим в кроссовере"], equipment: ["cable"], bare: true },
   { id: "extension-overhead-cable", names: ["overhead triceps extension", "triceps extension", "rope overhead triceps extension"], equipment: ["cable"] },
   { id: "skullcrusher-ez", names: ["skullcrusher", "skull crusher", "lying triceps extension"], equipment: ["ez bar", "ez curl bar"] },
   { id: "skullcrusher-ez", names: ["skullcrusher", "skull crusher", "lying triceps extension"], equipment: ["barbell", "dumbbell"], variant: true, related: true },
@@ -99,7 +101,9 @@ const RULES: Rule[] = [
   { id: "legcurl-seated", names: ["seated leg curl"], bare: true },
   { id: "legcurl-prone", names: ["lying leg curl", "prone leg curl"], bare: true },
   { id: "bulgarian-split-squat", names: ["bulgarian split squat"], equipment: DB, bare: true },
-  { id: "back-extension", names: ["back extension", "hyperextension", "back hyperextension"], bare: true },
+  { id: "back-extension-weighted", names: ["back extension", "hyperextension", "back hyperextension"], equipment: ["weighted", "plate", "dumbbell"] },
+  { id: "back-extension-weighted", names: ["weighted back extension", "weighted hyperextension", "гиперэкстензия с весом", "гиперэкстензия с блином"], equipment: ["weighted", "plate", "dumbbell"], bare: true },
+  { id: "back-extension", names: ["back extension", "hyperextension", "back hyperextension", "гиперэкстензия"], equipment: ["bodyweight", "body weight"], bare: true },
   { id: "shrug-bar", names: ["shrug"], equipment: BAR },
   { id: "shrug-db-incline", names: ["shrug"], equipment: DB, variant: true, related: true },
   { id: "pullover-cable", names: ["pullover", "straight arm pulldown"], equipment: ["cable"] },
@@ -107,7 +111,7 @@ const RULES: Rule[] = [
 ];
 
 /** Упражнение «только вес тела» не принимает внешний вес; если он в файле есть, берём родственное «с дополнительным весом». */
-const WEIGHTED_SIBLING: Record<string, string> = { pullup: "pullup-weighted" };
+const WEIGHTED_SIBLING: Record<string, string> = { pullup: "pullup-weighted", "back-extension": "back-extension-weighted" };
 
 const STOP = new Set(["the", "a", "an", "of", "with", "on", "to", "and", "up"]);
 const EQUIPMENT_WORDS = new Set([

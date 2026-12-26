@@ -1,4 +1,5 @@
 import { MUSCLE_INVOLVEMENT_V1, MUSCLE_MODEL_REVISION } from "../data/muscle-involvement-v1";
+import { pressBias, type Technique } from "./SetTechnique";
 import type { MuscleInvolvement } from "../lib/types";
 import type { AnatomicalMuscle, Exercise, MuscleRole } from "../lib/types";
 import { ANATOMICAL_MUSCLES, CHEST_HEADS, DELTOID_HEADS } from "../data/muscles";
@@ -12,7 +13,7 @@ export class MuscleParticipation {
     return [...base, ...MUSCLE_INVOLVEMENT_V1.filter((m)=>m.exerciseVariantId===exercise.id && m.catalogRevision===exercise.catalogRevision)];
   }
 
-  static roles(exercise: Exercise, modelRevision = MUSCLE_MODEL_REVISION): MuscleRole[] {
+  static roles(exercise: Exercise, modelRevision = MUSCLE_MODEL_REVISION, technique?: Technique): MuscleRole[] {
     const roles = new Map<AnatomicalMuscle, MuscleRole>();
     const priority = { stabilizer: 0, assistant: 1, primary: 2 };
     for (const role of exercise.muscles) {
@@ -30,17 +31,40 @@ export class MuscleParticipation {
       pec && regions.length && !exercise.source && !exercise.custom &&
       exercise.provenance.reviewStatus === "editorial" && !hasExplicitHeads
     ) {
-      for (const region of regions)
-        roles.set(region.muscleId, { ...pec, muscleId: region.muscleId,
-          role: pec.role === "primary" ? region.role : pec.role,
-          confidence: "moderate", sources: [...region.evidenceIds],
+      const bias = pressBias(technique?.benchAngle);
+      if (bias) {
+        // Вариант записи, не новая редакция каталога. Не назначаем основной пучок груди при крутом наклоне.
+        const head = (muscleId: AnatomicalMuscle, role: MuscleRole["role"]) => roles.set(muscleId, {
+          ...pec, muscleId, role, confidence: "moderate",
+          sources: ["anatomy-upper", exercise.id === "incline-db" || exercise.id === "flat-db-press" ? "dumbbell-press-emg" : "incline-emg"],
         });
+        head("pectoralis-clavicular", bias === "incline" ? "primary" : "assistant");
+        if (bias !== "steep") head("pectoralis-sternal", bias === "flat" ? "primary" : "assistant");
+        if (bias === "flat") head("pectoralis-abdominal", "assistant");
+        if (bias === "steep") head("deltoid-anterior", "primary");
+      } else {
+        for (const region of regions)
+          roles.set(region.muscleId, { ...pec, muscleId: region.muscleId,
+            role: pec.role === "primary" ? region.role : pec.role,
+            confidence: "moderate", sources: [...region.evidenceIds],
+          });
+      }
+    }
+    if (modelRevision === MUSCLE_MODEL_REVISION && technique?.elbowPath && !exercise.source && !exercise.custom &&
+        exercise.provenance.reviewStatus === "editorial") {
+      const secondary = technique.elbowPath === "tucked" ? ["trapezius-middle", "rhomboids"] as const : ["latissimus-dorsi"] as const;
+      for (const id of secondary) {
+        const role = roles.get(id);
+        if (role?.role === "primary") roles.set(id, {
+          ...role, role: "assistant", confidence: "moderate", sources: [...role.sources, "seated-row-emg"],
+        });
+      }
     }
     return [...roles.values()];
   }
 
-  static role(exercise: Exercise, muscles: readonly AnatomicalMuscle[], modelRevision = MUSCLE_MODEL_REVISION) {
-    const roles = this.roles(exercise,modelRevision).filter((m) => muscles.includes(m.muscleId));
+  static role(exercise: Exercise, muscles: readonly AnatomicalMuscle[], modelRevision = MUSCLE_MODEL_REVISION, technique?: Technique) {
+    const roles = this.roles(exercise, modelRevision, technique).filter((m) => muscles.includes(m.muscleId));
     return roles.find((m) => m.role === "primary")?.role ??
       roles.find((m) => m.role === "assistant")?.role ??
       roles.find((m) => m.role === "stabilizer")?.role;

@@ -1,4 +1,5 @@
 import { exerciseById } from "../lib/model";
+import { isIsolationFamily } from "./MovementPattern";
 import { PeriodizationRules } from "./PeriodizationRules";
 import type { PrescriptionMode, SubstitutionClass } from "./SubstitutionPolicy";
 import type { LaidDay, LaidMaxes, Muscle, RoutinePeriodization } from "../lib/types";
@@ -276,6 +277,7 @@ const COMPOUND_AUX_FAMILIES = new Set([
 export function isHeavyCompoundAux(exerciseId: string): boolean {
   const def = exerciseById(exerciseId);
   if (!def) return false;
+  if (isIsolationFamily(def.familyId)) return false;
   if (COMPOUND_AUX_FAMILIES.has(def.familyId)) return true;
   if (def.recording.loadMode === "machine_stack") return false;
   return def.jointActions.length >= 2 || def.primary.length >= 2;

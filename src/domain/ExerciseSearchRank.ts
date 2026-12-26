@@ -1,4 +1,4 @@
-import { normalizeExerciseSearch } from "../lib/search";
+import { matchesExerciseSearch, normalizeExerciseSearch } from "../lib/search";
 
 /**
  * Порядок результатов поиска упражнений: по близости к запросу, а не по алфавиту.
@@ -16,9 +16,37 @@ export type SearchRank = number[];
 
 const words = (text: string) => normalizeExerciseSearch(text).split(" ").filter(Boolean);
 
-type SearchableExercise = { name: string; nameEn: string; aliases?: string[] };
+type SearchableExercise = { id: string; name: string; nameEn: string; aliases?: string[] };
+
+// Search-only preferences for complete queries, not aliases used to identify
+// exercise records during import. Ambiguous phrases keep their other matches.
+const naturalQueries = new Map<string, readonly string[]>([
+  ["жим гантелей", ["flat-db-press", "incline-db", "ohp"]],
+  ["рдл", ["rdl", "db-rdl"]],
+  ["rdl", ["rdl", "db-rdl"]],
+  ["тяга блока", ["lat-pulldown", "row"]],
+  ["тяга нижнего блока", ["row", "row-single-cable"]],
+]);
 
 export class ExerciseSearchRank {
+  static matching<T extends SearchableExercise>(items: readonly T[], query: string): T[] {
+    const preferredIds = naturalQueries.get(normalizeExerciseSearch(query));
+    return items.filter((exercise) => preferredIds?.includes(exercise.id) ||
+      matchesExerciseSearch(`${exercise.name} ${exercise.nameEn} ${(exercise.aliases ?? []).join(" ")}`, query));
+  }
+
+  private static preferred<T extends SearchableExercise>(items: readonly T[], query: string): T[] {
+    const ids = naturalQueries.get(normalizeExerciseSearch(query));
+    return ids?.flatMap((id) => items.filter((exercise) => exercise.id === id)) ?? [];
+  }
+
+  static preferKnown<T extends SearchableExercise>(items: T[], query: string): T[] {
+    const preferred = this.preferred(items, query);
+    if (!preferred.length) return items;
+    const ids = new Set(preferred.map((exercise) => exercise.id));
+    return [...preferred, ...items.filter((exercise) => !ids.has(exercise.id))];
+  }
+
   static exactName(exercise: SearchableExercise, query: string): string | undefined {
     if (!query) return undefined;
     return [exercise.name, exercise.nameEn, ...(exercise.aliases ?? [])]
@@ -29,11 +57,14 @@ export class ExerciseSearchRank {
     server: T[], local: T[], query: string,
   ): T[] {
     const normalized = normalizeExerciseSearch(query);
-    const exact = local.filter((exercise) => this.exactName(exercise, normalized) !== undefined);
+    const preferred = this.preferred(local, query);
+    const preferredIds = new Set(preferred.map((exercise) => exercise.id));
+    const exact = local.filter((exercise) => !preferredIds.has(exercise.id) && this.exactName(exercise, normalized) !== undefined);
     const base = this.withCoreFirst(server, local, query, normalizeExerciseSearch);
-    if (!exact.length) return base;
-    const names = new Set(exact.map((exercise) => normalizeExerciseSearch(exercise.name)));
-    return [...exact, ...base.filter((exercise) => !names.has(normalizeExerciseSearch(exercise.name)))];
+    const first = [...preferred, ...exact];
+    if (!first.length) return base;
+    const names = new Set(first.map((exercise) => normalizeExerciseSearch(exercise.name)));
+    return [...first, ...base.filter((exercise) => !names.has(normalizeExerciseSearch(exercise.name)))];
   }
   static rank(query: string, name: string, editorial = false, prominent = false, preferred = false, core = false): SearchRank {
     const wanted = words(query);

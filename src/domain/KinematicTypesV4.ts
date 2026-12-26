@@ -134,6 +134,7 @@ export interface KinematicDescriptor {
 }
 
 export interface ExecutionProfileV4 {
+  shoulderPlaneDeg?: number;
   benchAngle?: number;
   torsoAngle?: number;
   grip?: string;

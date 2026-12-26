@@ -1,5 +1,6 @@
 import type { Draft } from "../lib/draft";
 import type { WorkoutExercise, SetEntry } from "../lib/types";
+import { WorkoutRestTimer } from "./WorkoutRestTimer";
 export type WorkoutRemoval =
   | { kind: "exercise"; index: number; exercise: WorkoutExercise }
   | { kind: "set"; exerciseId: string; exerciseIndex?: number; index: number; set: SetEntry };
@@ -46,8 +47,11 @@ export class WorkoutUndo {
   static exercise(draft: Draft, index: number): Draft {
     const exercise = draft.workout.exercises[index];
     if (!exercise) return draft;
+    const rest = exercise.sets.some((set) => set.id === draft.restSourceSetId)
+      ? WorkoutRestTimer.stop(draft)
+      : draft;
     return {
-      ...draft,
+      ...rest,
       workout: {
         ...draft.workout,
         exercises: draft.workout.exercises.filter((_, i) => i !== index),
@@ -70,8 +74,9 @@ export class WorkoutUndo {
     if (!Number.isInteger(index) || index < 0) return draft;
     const set = exercise.sets[index];
     if (!set) return draft;
+    const rest = set.id === draft.restSourceSetId ? WorkoutRestTimer.stop(draft) : draft;
     return {
-      ...draft,
+      ...rest,
       workout: {
         ...draft.workout,
         exercises: draft.workout.exercises.map((e, i) =>

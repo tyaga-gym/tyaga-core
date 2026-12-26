@@ -1,13 +1,20 @@
-import { AnalyticsFacts } from "./AnalyticsFacts";
+import { AnalyticsFacts, type SetFact } from "./AnalyticsFacts";
+import { needsStation, sameMass } from "./ExerciseProgress";
+import { exerciseResults, type SetVisit } from "./ExerciseResults";
+import { personalTrends } from "./PersonalTrends";
 import { addCalendarDays, calendarWeek, daysBetween, localDate } from "../lib/calendar";
 import { DateText } from "./DateText";
-import { volumeSummary, type Workout } from "../lib/model";
+import { MuscleCoverage } from "./MuscleCoverage";
+import { VolumeLandmarksCalculator } from "./VolumeLandmarks";
+import { muscleLoad, volumeSummary, type Workout } from "../lib/model";
 import { PersonalRecordsCalculator } from "./PersonalRecords";
-export type OverviewPeriod = "4w" | "8w" | "12w" | "6m" | "year" | "all";
+export type OverviewPeriod = "4w" | "30d" | "8w" | "12w" | "90d" | "6m" | "year" | "all";
 export const OVERVIEW_PERIODS: { id: OverviewPeriod; label: string }[] = [
   { id: "4w", label: "4 нед." },
+  { id: "30d", label: "30 дней" },
   { id: "8w", label: "8 нед." },
   { id: "12w", label: "12 нед." },
+  { id: "90d", label: "90 дней" },
   { id: "6m", label: "6 месяцев" },
   { id: "year", label: "Год" },
   { id: "all", label: "Всё" },
@@ -44,12 +51,14 @@ export class ProgressOverview {
     end = localDate(now, timeZone),
   ) {
     if (period === "4w") return 28;
+    if (period === "30d") return 30;
     if (period === "8w") return 56;
     if (period === "12w") return 84;
+    if (period === "90d") return 90;
     if (period === "6m" || period === "year") {
       return daysBetween(this.monthsBefore(end, period === "6m" ? 6 : 12), end) + 1;
     }
-    const eligible = new AnalyticsFacts(workouts, { now, timeZone, through: end }).workouts();
+    const eligible = new AnalyticsFacts(workouts, { now, timeZone, through: end }).originals();
     const first = eligible.reduce((min, w) => (w.date < min ? w.date : min), end);
     return Math.max(28, daysBetween(first, end) + 1);
   }
@@ -95,6 +104,59 @@ export class ProgressOverview {
     return labels;
   }
 
+  /** Запрашивается при раскрытии разбора. Из недельного отчёта берём только зачёт подходов, не нормы. */
+  static muscleVolume(current: Workout[], timeZone: string, now = new Date()) {
+    const options = { timeZone, now };
+    const loads = muscleLoad(current, undefined, options);
+    const groups = VolumeLandmarksCalculator.assessWeeklyLoads(loads)
+      .filter(({ actualSets }) => actualSets > 0)
+      .map(({ muscle, muscleName, directSets, indirectSets, actualSets }) =>
+        ({ muscle, muscleName, directSets, indirectSets, actualSets }))
+      .sort((a, b) => b.actualSets - a.actualSets);
+    return { groups, unmarkedSets: MuscleCoverage.report(current, options).sets };
+  }
+
+  /** Закрытая неделя журнала, даже если сегодня воскресенье. Тренды тоже только на конец этой недели. */
+  static lastFullWeek(workouts: Workout[], today: string, timeZone: string, now = new Date()) {
+    const end = addCalendarDays(calendarWeek(today).from, -1);
+    return {
+      ...this.calculate(workouts, 7, timeZone, now, end),
+      trends: personalTrends(workouts, end, timeZone, now),
+    };
+  }
+
+  /** На каждой общей отметке берём последнюю обычную серию каждого окна, не лучшую из подходящих. */
+  static comparableSeries(
+    workouts: Workout[], start: string, end: string, previousStart: string, timeZone: string, now = new Date(),
+  ) {
+    const latest = (visits: SetVisit[]) => AnalyticsFacts.lastVisit(visits, v => v.workout);
+    const groups = exerciseResults(workouts, { from: previousStart, through: end, timeZone, now });
+    return groups.flatMap(series => {
+      if (needsStation(series)) return [];
+      return [...series.byLoad.values()].flatMap(visits => {
+        const split = visits.findIndex(v => v.workout.date >= start);
+        if (split <= 0) return [];
+        const before = latest(visits.slice(0, split));
+        const after = latest(visits.slice(split));
+        if (!before || !after || before.sets.length !== after.sets.length) return [];
+        if (series.spec.loadMode.includes("bodyweight") && !sameMass(series, [before, after])) return [];
+        return [{ series, before, after }];
+      });
+    });
+  }
+
+  private static effort(facts: SetFact[]) {
+    let knownRirSets = 0, rirSum = 0, timedSets = 0;
+    for (const { set, exercise } of facts) {
+      if (AnalyticsFacts.isTimed(set, exercise)) timedSets++;
+      else if (set.rir != null) {
+        knownRirSets++;
+        rirSum += set.rir;
+      }
+    }
+    return { knownRirSets, timedSets, avgRir: knownRirSets ? rirSum / knownRirSets : null };
+  }
+
   static calculate(
     workouts: Workout[],
     days: number,
@@ -105,8 +167,8 @@ export class ProgressOverview {
     const start = addCalendarDays(end, 1 - days);
     const priorStart = addCalendarDays(start, -days);
     const options = { now, timeZone };
-    const current = new AnalyticsFacts(workouts, { ...options, from: start, through: end }).workouts();
-    const previous = new AnalyticsFacts(workouts, { ...options, from: priorStart, through: addCalendarDays(start, -1) }).workouts();
+    const current = new AnalyticsFacts(workouts, { ...options, from: start, through: end }).originals();
+    const previous = new AnalyticsFacts(workouts, { ...options, from: priorStart, through: addCalendarDays(start, -1) }).originals();
     // Недели — календарные (пн–вс), как столбцы графика: «активных» и «всего» считаются одним способом.
     const weekOf = (date: string) => calendarWeek(date).from;
     const weeks = new Set(current.map((w) => weekOf(w.date)));
@@ -124,8 +186,11 @@ export class ProgressOverview {
         after = p.bestE1rm?.e1rm;
       return before && after ? [((after - before) / before) * 100] : [];
     });
-    const sets = new AnalyticsFacts(current, options).sets().length,
-      previousSets = new AnalyticsFacts(previous, options).sets().length;
+    const facts = new AnalyticsFacts(current, options).sets();
+    const sets = facts.length;
+    const effort = this.effort(facts);
+    const previousFacts = new AnalyticsFacts(previous, options).sets();
+    const previousSets = previousFacts.length;
     const volume = volumeSummary(current, "working", options);
     const previousVolume = volumeSummary(previous, "working", options);
     return {
@@ -141,6 +206,9 @@ export class ProgressOverview {
       totalWeeks: calendarWeeks,
       days,
       sets,
+      ...effort,
+      unknownRirSets: sets - effort.knownRirSets,
+      previousEffort: this.effort(previousFacts),
       previousSets,
       volumeKg: volume.total,
       previousVolumeKg: previousVolume.total,
@@ -150,7 +218,7 @@ export class ProgressOverview {
         ? Math.round(((sets - previousSets) / previousSets) * 100)
         : null,
       volumeChange:
-        previousVolume.total > 0
+        previousVolume.total > 0 && volume.total > 0
           ? Math.round(((volume.total - previousVolume.total) / previousVolume.total) * 100)
           : null,
       strengthChange: changes.length

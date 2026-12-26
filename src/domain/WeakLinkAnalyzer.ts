@@ -1,8 +1,9 @@
-import { AnalyticsFacts } from "./AnalyticsFacts";
+import { AnalyticsFacts, type RejectedSetReason, type SetFact } from "./AnalyticsFacts";
+import { ExecutionIdentity } from "./ExecutionIdentity";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
-import { addCalendarDays, browserTimeZone, localDate } from "../lib/calendar";
-import { exerciseForEntry } from "../lib/catalog";
-import type { Workout, WorkoutExercise } from "../lib/types";
+import { TrainingVolume } from "./TrainingVolume";
+import { browserTimeZone, isCalendarDate, localDate, trailingWindow } from "../lib/calendar";
+import type { Exercise, RecordingSpec, Workout, WorkoutExercise } from "../lib/types";
 
 export type PatternKey = "bench" | "row" | "ohp" | "vpull" | "squat" | "hinge";
 
@@ -16,12 +17,46 @@ export type BalanceAxisId =
 
 export type AxisStatus = "balanced" | "lagging" | "dominant" | "missing";
 
+export type EvidenceExclusion = "time" | "highReps" | "unknownUnits" | "partialRom" | "oneSide" | "bodyMass" | "assistance"
+  | "effectiveLoad" | "invalidWeight" | "invalidReps" | "invalidSet" | "unchecked" | "warmup";
+
+export interface WeakLinkSource {
+  workout: Workout;
+  setId: string;
+}
+
+interface RejectedSource {
+  source: WeakLinkSource;
+  exerciseName: string;
+  reason: EvidenceExclusion;
+}
+
+export interface PatternEvidence {
+  source: WeakLinkSource;
+  date: string;
+  weightKg: number;
+  reps: number;
+  loadMode: RecordingSpec["loadMode"];
+  effectiveLoadKg: number;
+  variantFactor: number;
+  implementCount: number;
+  sideFactor: number;
+  machineFactor: number;
+  machineName?: string;
+  assistanceKg?: number;
+  bodyMass?: { kg: number; source: "workout" | "current" };
+}
+
 export interface PatternBest {
   key: PatternKey;
   label: string;
   e1rmKg: number | null;
   sourceName: string | null;
   estimated: boolean;
+  evidence: PatternEvidence | null;
+  sessions: number;
+  exclusions: EvidenceExclusion[];
+  rejectedSource: RejectedSource | null;
 }
 
 export interface BalanceAxis {
@@ -36,8 +71,9 @@ export interface BalanceAxis {
   targetMin: number;
   targetIdeal: number;
   targetMax: number;
-  /** Нормализованный балл 0..100 для паутины (100 = ровно в оптимальном коридоре). */
-  score: number;
+  /** Нормализованный балл 0..100; null означает отсутствие данных, не нулевую силу. */
+  score: number | null;
+  laggingKey: PatternKey | null;
   status: AxisStatus;
   diagnosis: string;
   fixHint: string;
@@ -46,6 +82,7 @@ export interface BalanceAxis {
 
 export interface WeakLinkReport {
   symmetryScore: number | null;
+  window: { from: string; through: string };
   measuredAxes: number;
   totalAxes: number;
   longLeversAdjusted: boolean;
@@ -64,8 +101,10 @@ const PATTERN_LABELS: Record<PatternKey, string> = {
   hinge: "Становая / РДЛ",
 };
 
-const round1 = (n: number) => Math.round(n * 10) / 10;
-const round2 = (n: number) => Math.round(n * 100) / 100;
+export const WEAK_LINK_WINDOW_DAYS = 120;
+const keys = Object.keys(PATTERN_LABELS) as PatternKey[];
+const validMass = (kg: number | null | undefined): kg is number =>
+  typeof kg === "number" && Number.isFinite(kg) && kg >= 20 && kg <= 500;
 
 interface PatternMatch {
   pattern: PatternKey;
@@ -82,7 +121,7 @@ export class WeakLinkAnalyzer {
   private readonly workouts: readonly Workout[];
   private readonly timeZone: string;
   private readonly today: string;
-  private readonly bodyMassKg: number;
+  private readonly bodyMassKg: number | null;
   private readonly longLevers: boolean;
   private readonly now: Date;
 
@@ -99,53 +138,47 @@ export class WeakLinkAnalyzer {
     this.workouts = workouts;
     this.timeZone = options.timeZone ?? browserTimeZone();
     this.now = options.now ?? new Date();
-    this.today = options.today ?? localDate(this.now, this.timeZone);
-    this.bodyMassKg =
-      typeof options.bodyMassKg === "number" && Number.isFinite(options.bodyMassKg) && options.bodyMassKg >= 35
-        ? options.bodyMassKg
-        : 78;
+    const localToday = localDate(this.now, this.timeZone);
+    this.today = options.today && isCalendarDate(options.today) && options.today < localToday ? options.today : localToday;
+    this.bodyMassKg = validMass(options.bodyMassKg) ? options.bodyMassKg : null;
     this.longLevers = options.longLevers === true;
   }
 
   /** Матчит упражнение на один из 6 базовых паттернов движения с коэффициентом пересчёта. */
-  private static matchPattern(entry: WorkoutExercise): PatternMatch | null {
-    const def = exerciseForEntry(entry);
+  private static matchPattern(entry: WorkoutExercise, def: Exercise): PatternMatch | null {
     const id = entry.exerciseId;
-    const fam = def?.familyId ?? "";
+    const fam = def.familyId;
 
     // 1. Жим лёжа
     if (id === "bench") return { pattern: "bench", scale: 1.0, estimated: false, priority: 3 };
     if (id === "incline-bar") return { pattern: "bench", scale: 1.15, estimated: true, priority: 2 };
     if (id === "flat-db-press" || id === "incline-db") {
-      // Для гантелей записывается вес одной гантели -> суммарно ~2× с поправкой на стабилизацию
-      const perHand = def?.recording.loadMode === "per_implement";
-      return { pattern: "bench", scale: perHand ? 2.15 : 1.1, estimated: true, priority: 1 };
+      const perHand = def.recording.loadMode === "per_implement";
+      return { pattern: "bench", scale: perHand ? 1.075 : 1.1, estimated: true, priority: 1 };
     }
 
     // 2. Горизонтальная тяга
-    if (id === "row" || id === "row-bent-bar" || id === "row-yates") {
+    if (id === "row-bent-bar" || id === "row-yates") {
       return { pattern: "row", scale: 1.0, estimated: false, priority: 3 };
     }
-    if (id === "row-v-grip" || id === "row-cable" || id === "row-chest-supported") {
+    if (id === "row" || id === "row-v-grip" || id === "row-cable" || id === "row-chest-supported") {
       return { pattern: "row", scale: 1.0, estimated: false, priority: 2 };
     }
     if (id === "row-single-cable") {
-      return { pattern: "row", scale: 2.0, estimated: true, priority: 2 };
+      return { pattern: "row", scale: 1, estimated: true, priority: 2 };
     }
     if (fam === "horizontal-row") {
-      const perHand = def?.recording.loadMode === "per_implement";
-      const unilateral = def?.recording.laterality === "unilateral";
-      return { pattern: "row", scale: perHand || unilateral ? 2.0 : 1.0, estimated: true, priority: 1 };
+      return { pattern: "row", scale: 1, estimated: true, priority: 1 };
     }
 
     // 3. Жим стоя
     if (id === "ohp-bar" || id === "ohp") {
-      const perHand = def?.recording.loadMode === "per_implement";
-      return { pattern: "ohp", scale: perHand ? 2.05 : 1.0, estimated: perHand, priority: perHand ? 2 : 3 };
+      const perHand = def.recording.loadMode === "per_implement";
+      return { pattern: "ohp", scale: perHand ? 1.025 : 1.0, estimated: perHand, priority: perHand ? 2 : 3 };
     }
     if (fam === "overhead-press") {
-      const perHand = def?.recording.loadMode === "per_implement";
-      return { pattern: "ohp", scale: perHand ? 2.05 : 0.95, estimated: true, priority: 1 };
+      const perHand = def.recording.loadMode === "per_implement";
+      return { pattern: "ohp", scale: perHand ? 1.025 : 0.95, estimated: true, priority: 1 };
     }
 
     // 4. Вертикальная тяга / подтягивания
@@ -169,91 +202,147 @@ export class WeakLinkAnalyzer {
       return { pattern: "hinge", scale: 1.22, estimated: true, priority: 2 };
     }
     if (id === "db-rdl") {
-      const perHand = def?.recording.loadMode === "per_implement";
-      return { pattern: "hinge", scale: perHand ? 2.35 : 1.25, estimated: true, priority: 1 };
+      const perHand = def.recording.loadMode === "per_implement";
+      return { pattern: "hinge", scale: perHand ? 1.175 : 1.25, estimated: true, priority: 1 };
     }
 
     return null;
   }
 
-  /** Считает эффективный e1RM подхода с учётом веса тела для подтягиваний. */
-  private effectiveSetE1rm(entry: WorkoutExercise, weight: number, reps: number, assistanceKg?: number): number {
-    const def = exerciseForEntry(entry);
-    const loadMode = def?.recording.loadMode;
-    let totalLoad = weight;
-    if (loadMode === "bodyweight") {
-      totalLoad = this.bodyMassKg;
-    } else if (loadMode === "added_bodyweight") {
-      totalLoad = this.bodyMassKg + Math.max(0, weight);
-    } else if (loadMode === "assisted_bodyweight") {
-      const assist = typeof assistanceKg === "number" && Number.isFinite(assistanceKg) ? assistanceKg : weight;
-      totalLoad = Math.max(15, this.bodyMassKg - Math.max(0, assist));
+  private loadEvidence({ workout, entry, set }: SetFact, { recording }: Exercise, scale: number): PatternEvidence | EvidenceExclusion {
+    if (recording.type === "duration") return "time";
+    if (set.reps > 15) return "highReps";
+    if (recording.loadMode === "legacy_unspecified") return "unknownUnits";
+    if (!ExecutionIdentity.supportsMax(entry, set)) return "partialRom";
+    const sides = set.performedSides ?? entry.performedSides;
+    if (recording.laterality === "unilateral" && (sides !== "both" || recording.repsMode !== "per_side")) return "oneSide";
+
+    const loadMode = recording.loadMode;
+    const implementCount = loadMode === "per_implement" ? recording.implementCount : 1;
+    const sideFactor = recording.laterality === "unilateral" ? 2 : 1;
+    const usesMachine = loadMode === "machine_stack" || loadMode === "assisted_bodyweight";
+    const machineFactor = usesMachine ? TrainingVolume.machineEffectiveFactor(entry) : 1;
+    const machineName = usesMachine ? entry.machineSnapshot?.nickname : undefined;
+    let effectiveLoadKg = set.weight * implementCount * machineFactor;
+    let bodyMass: PatternEvidence["bodyMass"];
+    let assistanceKg: number | undefined;
+    if (loadMode === "bodyweight" || loadMode === "added_bodyweight" || loadMode === "assisted_bodyweight") {
+      if (validMass(entry.bodyMassKg)) bodyMass = { kg: entry.bodyMassKg, source: "workout" };
+      else if (this.bodyMassKg !== null) bodyMass = { kg: this.bodyMassKg, source: "current" };
+      else return "bodyMass";
+      effectiveLoadKg = bodyMass.kg;
+      if (loadMode === "added_bodyweight") effectiveLoadKg += set.weight;
+      if (loadMode === "assisted_bodyweight") {
+        if (set.assistanceKg === undefined) return "assistance";
+        assistanceKg = set.assistanceKg;
+        effectiveLoadKg -= assistanceKg * machineFactor;
+      }
     }
-    if (totalLoad <= 0 || reps < 1 || reps > 15) return 0;
-    return OneRepMaxFormulas.round(OneRepMaxFormulas.epley(totalLoad, reps));
+    if (!Number.isFinite(effectiveLoadKg) || effectiveLoadKg <= 0) return "effectiveLoad";
+    return {
+      source: { workout, setId: set.id }, date: workout.date,
+      weightKg: set.weight, reps: set.reps, loadMode, effectiveLoadKg,
+      variantFactor: scale, implementCount, sideFactor, machineFactor, machineName, bodyMass, assistanceKg,
+    };
   }
 
-  private extractPatterns(): Record<PatternKey, PatternBest> {
-    const eligible = new AnalyticsFacts([...this.workouts], {
+  private extractPatterns(window: WeakLinkReport["window"]): Record<PatternKey, PatternBest> {
+    const best = new Map<PatternKey, {
+      e1rmKg: number; priority: number; sourceName: string; estimated: boolean; evidence: PatternEvidence;
+    }>();
+    const sessions = new Map<PatternKey, Set<string>>();
+    const exclusions = new Map<PatternKey, Set<EvidenceExclusion>>();
+
+    const rejectedSources = new Map<PatternKey, RejectedSource>();
+    const noteExclusion = (key: PatternKey, reason: EvidenceExclusion, { workout, entry, set, exercise }: SetFact) => {
+      const excluded = exclusions.get(key) ?? new Set<EvidenceExclusion>();
+      excluded.add(reason);
+      exclusions.set(key, excluded);
+      // The workout dialog shows recorded sets only. Do not point to an unmarked row.
+      if (set.done !== true || typeof set.id !== "string" || set.id === "") return;
+      const previous = rejectedSources.get(key);
+      if (!previous || previous.source.workout.date < workout.date ||
+        (previous.source.workout.date === workout.date && previous.reason === "warmup" && reason !== "warmup")) {
+        rejectedSources.set(key, {
+          source: { workout, setId: set.id },
+          exerciseName: entry.displayNameSnapshot ?? exercise?.name ?? entry.exerciseId,
+          reason,
+        });
+      }
+    };
+    const rejectedReason = ({ set, exercise }: SetFact, reason: RejectedSetReason): EvidenceExclusion => {
+      if (reason === "unchecked" || set.done === false) return "unchecked";
+      if (reason === "setKind" || set.warmup === true) return "warmup";
+      if (!Number.isFinite(set.weight) || set.weight < 0 || set.weight > 1000) return "invalidWeight";
+      if (!Number.isInteger(set.reps) || set.reps < 1 || set.reps > 200) return "invalidReps";
+      if (exercise?.recording.loadMode === "assisted_bodyweight" && set.assistanceKg === undefined) return "assistance";
+      return "invalidSet";
+    };
+    const source = new AnalyticsFacts([...this.workouts], {
+      ...window,
       now: this.now,
-      through: this.today,
       timeZone: this.timeZone,
-    }).workouts();
+      setKind: "working",
+      onRejectedSet: (fact, reason) => {
+        if (!fact.exercise) return;
+        const match = WeakLinkAnalyzer.matchPattern(fact.entry, fact.exercise);
+        if (match) noteExclusion(match.pattern, rejectedReason(fact, reason), fact);
+      },
+    }).sets();
 
-    // Берём окно 120 дней, если есть свежие тренировки; иначе всю историю
-    const cutoff = addCalendarDays(this.today, -120);
-    const recent = eligible.filter((w) => w.date >= cutoff);
-    const source = recent.length >= 2 ? recent : eligible;
-
-    const best = new Map<PatternKey, { e1rm: number; priority: number; name: string; estimated: boolean }>();
-
-    for (const w of source) {
-      for (const entry of w.exercises) {
-        const match = WeakLinkAnalyzer.matchPattern(entry);
-        if (!match) continue;
-        const def = exerciseForEntry(entry);
-        let entryBest = 0;
-        for (const s of entry.sets) {
-          if (!s.done || s.warmup) continue;
-          const raw = this.effectiveSetE1rm(entry, s.weight, s.reps, s.assistanceKg);
-          const scaled = raw * match.scale;
-          if (scaled > entryBest) entryBest = scaled;
-        }
-        if (entryBest <= 0) continue;
-
-        const cur = best.get(match.pattern);
-        const name = entry.displayNameSnapshot ?? def?.name ?? entry.exerciseId;
-        // Прямое базовое движение (priority 3) имеет приоритет над оценкой по подсобке (priority 1)
-        if (!cur || match.priority > cur.priority || (match.priority === cur.priority && entryBest > cur.e1rm)) {
-          best.set(match.pattern, {
-            e1rm: round1(entryBest),
-            priority: match.priority,
-            name,
-            estimated: match.estimated,
-          });
-        }
+    for (const fact of source) {
+      const { entry, exercise, workout } = fact;
+      if (!exercise) continue;
+      const match = WeakLinkAnalyzer.matchPattern(entry, exercise);
+      if (!match) continue;
+      const evidence = this.loadEvidence(fact, exercise, match.scale);
+      if (typeof evidence === "string") {
+        noteExclusion(match.pattern, evidence, fact);
+        continue;
+      }
+      const patternSessions = sessions.get(match.pattern) ?? new Set<string>();
+      patternSessions.add(workout.id);
+      sessions.set(match.pattern, patternSessions);
+      const e1rmKg = OneRepMaxFormulas.epley(evidence.effectiveLoadKg, evidence.reps) *
+        evidence.sideFactor * evidence.variantFactor;
+      const prior = best.get(match.pattern);
+      if (!prior || match.priority > prior.priority ||
+        (match.priority === prior.priority && (e1rmKg > prior.e1rmKg ||
+          (e1rmKg === prior.e1rmKg && evidence.date > prior.evidence.date)))) {
+        best.set(match.pattern, {
+          e1rmKg,
+          priority: match.priority,
+          sourceName: entry.displayNameSnapshot ?? exercise.name,
+          estimated: match.estimated || evidence.sideFactor !== 1 || evidence.bodyMass?.source === "current" ||
+            evidence.loadMode === "machine_stack" || evidence.loadMode === "assisted_bodyweight",
+          evidence,
+        });
       }
     }
 
-    const keys: PatternKey[] = ["bench", "row", "ohp", "vpull", "squat", "hinge"];
-    const result = {} as Record<PatternKey, PatternBest>;
-    for (const key of keys) {
+    return Object.fromEntries(keys.map((key) => {
       const found = best.get(key);
-      result[key] = {
+      const pattern: PatternBest = {
         key,
         label: PATTERN_LABELS[key],
-        e1rmKg: found?.e1rm ?? null,
-        sourceName: found?.name ?? null,
+        e1rmKg: found?.e1rmKg ?? null,
+        sourceName: found?.sourceName ?? null,
         estimated: found?.estimated ?? false,
+        evidence: found?.evidence ?? null,
+        sessions: sessions.get(key)?.size ?? 0,
+        exclusions: [...(exclusions.get(key) ?? [])],
+        rejectedSource: rejectedSources.get(key) ?? null,
       };
-    }
-    return result;
+      return [key, pattern];
+    })) as Record<PatternKey, PatternBest>;
   }
 
   /** Преобразует соотношение в балл 0..100 (100 в коридоре [min..max], мягкий спад при отклонении). */
   private static scoreRatio(ratio: number, min: number, ideal: number, max: number): { score: number; status: AxisStatus } {
-    if (ratio >= min && ratio <= max) {
-      // Внутри нормы: 88..100
+    // Tiny floating point error at an exact edge isn't evidence of an imbalance.
+    const epsilon = 4 * Number.EPSILON * Math.max(1, ratio, max);
+    if (ratio >= min - epsilon && ratio <= max + epsilon) {
+      // Внутри ориентира: 88..100
       const dist = Math.abs(ratio - ideal) / Math.max(0.05, Math.max(ideal - min, max - ideal));
       return { score: Math.round(100 - dist * 12), status: "balanced" };
     }
@@ -273,7 +362,8 @@ export class WeakLinkAnalyzer {
   }
 
   build(): WeakLinkReport {
-    const patterns = this.extractPatterns();
+    const window = trailingWindow(this.today, WEAK_LINK_WINDOW_DAYS);
+    const patterns = this.extractPatterns(window);
     const ll = this.longLevers;
 
     const specs: Array<{
@@ -285,10 +375,8 @@ export class WeakLinkAnalyzer {
       min: number;
       ideal: number;
       max: number;
-      lagText: string;
       lagFix: string;
       lagIds: string[];
-      domText: string;
       domFix: string;
       domIds: string[];
     }> = [
@@ -301,10 +389,8 @@ export class WeakLinkAnalyzer {
         min: 0.8,
         ideal: 0.9,
         max: 1.05,
-        lagText: "Горизонтальная тяга отстаёт от жима — плечи тянет вперёд, жим упирается в нестабильную спину.",
-        lagFix: "Добавь 3–4 подхода тяги в наклоне или тяги блока к поясу + Face Pull.",
+        lagFix: "Сверь прогресс в тяге к поясу на сопоставимых подходах.",
         lagIds: ["row", "row-v-grip", "facepull-er"],
-        domText: "Спина заметно сильнее груди — отличный запас стабильности, можно смелее грузить жимы.",
         domFix: "Сделай упор на жим лёжа и жим гантелей на наклонной.",
         domIds: ["bench", "incline-db"],
       },
@@ -317,26 +403,22 @@ export class WeakLinkAnalyzer {
         min: ll ? 0.57 : 0.6,
         ideal: ll ? 0.63 : 0.66,
         max: 0.74,
-        lagText: "Передняя дельта и верх груди слабее жима лёжа — срыв со дна и дожим теряют мощность.",
         lagFix: "Подключи армейский жим и жим на наклонной 30°.",
         lagIds: ["ohp-bar", "incline-db", "lateral"],
-        domText: "Вертикальный жим очень силён относительно жима лёжа — грудные недогружены.",
         domFix: "Усиль жим лёжа с паузой и сведения на грудь.",
         domIds: ["bench", "high-cable-fly"],
       },
       {
         id: "vpull_vs_bench",
-        label: "Подтягивания / Жим лёжа",
-        shortLabel: "Широчайшие",
+        label: "Тяга сверху / Жим лёжа",
+        shortLabel: "Тяга сверху",
         num: "vpull",
         den: "bench",
         min: 0.85,
         ideal: 0.95,
         max: 1.15,
-        lagText: "Вертикальная тяга уступает жиму — широчайшие недостаточно держат лопатку под тяжёлой штангой.",
         lagFix: "Прогрессируй в подтягиваниях с весом или тяге верхнего блока.",
         lagIds: ["pullup", "lat-pulldown"],
-        domText: "Отличные широчайшие и верх спины относительно жима.",
         domFix: "Поддерживай объём спины и сфокусируйся на прогрессии в жимах.",
         domIds: ["bench", "dip-weighted"],
       },
@@ -349,12 +431,8 @@ export class WeakLinkAnalyzer {
         min: ll ? 1.18 : 1.25,
         ideal: ll ? 1.27 : 1.35,
         max: 1.5,
-        lagText: ll
-          ? "Ноги отстают от верха даже с поправкой на длинное бедро."
-          : "Низ тела отстаёт от верха — классический перекос в сторону жимовых дней.",
-        lagFix: "Приоритет приседу (или гакку/жиму ногами) в начале недели, 12–16 подходов на квадрицепс.",
+        lagFix: "Сверь прогресс в приседе; жим ногами даёт только приблизительную замену для сравнения.",
         lagIds: ["squat", "legpress", "bulgarian-split-squat"],
-        domText: "Очень сильные ноги относительно верха тела.",
         domFix: "Добавь объём на грудь и трицепс, чтобы подтянуть жимовую базу.",
         domIds: ["bench", "incline-db", "dip-weighted"],
       },
@@ -367,26 +445,22 @@ export class WeakLinkAnalyzer {
         min: ll ? 1.2 : 1.15,
         ideal: ll ? 1.3 : 1.23,
         max: ll ? 1.45 : 1.35,
-        lagText: "Задняя цепь (бицепс бедра и ягодицы) отстаёт от квадрицепсов — это тормозит присед и грузит колени.",
         lagFix: "Усиль румынскую тягу и сгибания ног сидя в полной амплитуде.",
         lagIds: ["rdl", "legcurl-seated", "barbell-hip-thrust"],
-        domText: "Задняя цепь заметно сильнее квадрицепсов — присед упирается в срыв снизу.",
         domFix: "Добавь присед с паузой, болгарские выпады или жим ногами в глубокую амплитуду.",
         domIds: ["squat", "bulgarian-split-squat", "leg-extension"],
       },
       {
         id: "row_vs_ohp",
         label: "Тяга к поясу / Жим стоя",
-        shortLabel: "Осанка",
+        shortLabel: "Тяга / Жим стоя",
         num: "row",
         den: "ohp",
         min: 1.2,
         ideal: 1.38,
         max: 1.6,
-        lagText: "Средняя трапеция и ромбовидные слабее вертикального жима — плечи устают раньше времени.",
         lagFix: "Добавь тягу к груди широким хватом и отведения на заднюю дельту.",
         lagIds: ["row-v-grip", "rear-delt-fly", "facepull-er"],
-        domText: "Сильная средняя спина относительно жима стоя — хороший фундамент для роста плеч.",
         domFix: "Подтяни армейский жим и махи на среднюю дельту.",
         domIds: ["ohp-bar", "lateral-cable-single"],
       },
@@ -395,7 +469,9 @@ export class WeakLinkAnalyzer {
     const axes: BalanceAxis[] = specs.map((spec) => {
       const n = patterns[spec.num].e1rmKg;
       const d = patterns[spec.den].e1rmKg;
-      if (n === null || d === null || d <= 0) {
+      const ratio = n !== null && d !== null && d > 0 ? n / d : null;
+      if (ratio === null || !Number.isFinite(ratio) || ratio <= 0) {
+        const noSource = [n === null ? PATTERN_LABELS[spec.num] : null, d === null ? PATTERN_LABELS[spec.den] : null].filter(Boolean);
         return {
           id: spec.id,
           label: spec.label,
@@ -408,29 +484,27 @@ export class WeakLinkAnalyzer {
           targetMin: spec.min,
           targetIdeal: spec.ideal,
           targetMax: spec.max,
-          score: 0,
+          score: null,
+          laggingKey: null,
           status: "missing",
-          diagnosis: `Нужны записи для «${PATTERN_LABELS[spec.num]}» и «${PATTERN_LABELS[spec.den]}».`,
-          fixHint: "Запиши оба движения в дневнике — радар пересчитается автоматически.",
-          recommendedExerciseIds: spec.lagIds,
+          diagnosis: noSource.length ? `Не хватает данных: ${noSource.join(" и ")}.` : "Не удалось рассчитать соотношение по этим записям.",
+          fixHint: "Ось появится, когда в этом окне будут подходящие записи для обоих движений.",
+          recommendedExerciseIds: [],
         };
       }
 
-      const ratio = round2(n / d);
       const { score, status } = WeakLinkAnalyzer.scoreRatio(ratio, spec.min, spec.ideal, spec.max);
-      const diagnosis =
-        status === "balanced"
-          ? "В оптимальном биомеханическом коридоре."
-          : status === "lagging"
-            ? spec.lagText
-            : spec.domText;
+      const laggingKey = status === "lagging" ? spec.num : status === "dominant" ? spec.den : null;
+      const diagnosis = laggingKey
+        ? `Относительно ориентира меньше результат в паттерне «${PATTERN_LABELS[laggingKey]}».`
+        : "Расчётное соотношение внутри диапазона приложения.";
       const fixHint =
         status === "balanced"
-          ? "Сохраняй текущий баланс объёма между этими движениями."
+          ? "Сравнивай похожие варианты и одинаковую амплитуду при следующей проверке."
           : status === "lagging"
             ? spec.lagFix
             : spec.domFix;
-      const recommendedExerciseIds = status === "dominant" ? spec.domIds : spec.lagIds;
+      const recommendedExerciseIds = status === "dominant" ? spec.domIds : status === "lagging" ? spec.lagIds : [];
 
       return {
         id: spec.id,
@@ -445,6 +519,7 @@ export class WeakLinkAnalyzer {
         targetIdeal: spec.ideal,
         targetMax: spec.max,
         score,
+        laggingKey,
         status,
         diagnosis,
         fixHint,
@@ -452,7 +527,7 @@ export class WeakLinkAnalyzer {
       };
     });
 
-    const measured = axes.filter((a) => a.status !== "missing");
+    const measured = axes.filter((a): a is BalanceAxis & { score: number } => a.score !== null);
     const symmetryScore = measured.length
       ? Math.round(measured.reduce((sum, a) => sum + a.score, 0) / measured.length)
       : null;
@@ -462,20 +537,15 @@ export class WeakLinkAnalyzer {
       .sort((a, b) => a.score - b.score);
     const primaryWeakLink = nonBalanced[0] ?? null;
 
-    let headline = "Запиши базовые движения, чтобы построить карту пропорций силы";
-    if (measured.length > 0) {
-      if (!primaryWeakLink) {
-        headline =
-          measured.length >= 4
-            ? "Силовые пропорции в балансе — явных слабых звеньев нет"
-            : "Измеренные пары в балансе — добавь ещё базовых движений для полной картины";
-      } else {
-        headline = `Главное слабое звено: ${primaryWeakLink.label} (${primaryWeakLink.ratio?.toFixed(2)} при норме ${primaryWeakLink.targetMin.toFixed(2)}–${primaryWeakLink.targetMax.toFixed(2)})`;
-      }
-    }
+    const headline = primaryWeakLink
+      ? `Наименьший балл: ${primaryWeakLink.label}`
+      : measured.length > 0
+        ? "Рассчитанные пары внутри ориентиров приложения"
+        : "Нужны рабочие подходы в сопоставляемых движениях";
 
     return {
       symmetryScore,
+      window,
       measuredAxes: measured.length,
       totalAxes: axes.length,
       longLeversAdjusted: this.longLevers,
