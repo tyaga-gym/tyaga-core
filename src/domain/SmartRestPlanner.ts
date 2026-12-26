@@ -2,6 +2,7 @@ import { ANATOMICAL_MUSCLES, CHEST_HEADS, DELTOID_HEADS, MUSCLES } from "../data
 import { exerciseById } from "../lib/catalog";
 import type { AnatomicalMuscle, Exercise, SetEntry } from "../lib/types";
 import { AnalyticsFacts } from "./AnalyticsFacts";
+import { isIsolationFamily } from "./MovementPattern";
 import { SetCompleteness } from "./SetCompleteness";
 
 // Роль в программе («основное» или «вспомогательное») не определяет тип движения.
@@ -16,11 +17,8 @@ const rules = {
 };
 export type RestTier = keyof typeof rules | "unknown" | "warmup";
 
-const isolation = new Set([
-  "chest-fly", "elbow-extension", "elbow-flexion", "face-pull", "knee-extension", "knee-flexion",
-  "leg-raise", "plantarflexion", "pullover", "reverse-fly", "rotation", "shoulder-abduction", "shrug",
-  "trunk-flexion", "anti-extension", "spinal-extension",
-]);
+// У этих вспомогательных движений такая же базовая пауза, но не обязательно один сустав.
+const shortRestFamilies = new Set(["face-pull", "leg-raise", "rotation", "anti-extension", "spinal-extension"]);
 const supported = new Set([
   "db-row", "row-chest-supported", "hammer-row-machine", "legpress", "hack-squat", "pendulum-squat",
   "chest-press-machine", "incline-chest-press-machine", "shoulder-press-machine", "seated-dip-machine",
@@ -63,7 +61,7 @@ export class SmartRestPlanner {
     if (!exercise) return "unknown";
     const variant = exercise.custom?.basedOnExerciseId ? exerciseById(exercise.custom.basedOnExerciseId) : exercise;
     if (!variant || variant.recording.loadMode === "legacy_unspecified" || (variant.custom && !variant.jointActions.length)) return "unknown";
-    if (isolation.has(variant.familyId)) return "isolation";
+    if (isIsolationFamily(variant.familyId) || shortRestFamilies.has(variant.familyId)) return "isolation";
     if (supported.has(variant.id)) return "supported";
     if (heavy.has(variant.id)) return "heavy_axial";
     if (variant.id === "landmine-row" || variant.id === "meadows-row") return "compound";

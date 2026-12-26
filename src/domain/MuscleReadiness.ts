@@ -155,14 +155,9 @@ export class MuscleReadiness {
 
     for (const { workout, exercise, set } of facts) {
       if (!exercise || workout.date > today) continue;
-      const primaryZones =
-        !exercise.primary.length && exercise.custom?.declaredZones?.length
-          ? exercise.custom.declaredZones
-          : exercise.primary;
-      const primarySet = new Set<Muscle>(primaryZones);
-      const secondarySet = new Set<Muscle>(
-        exercise.secondary.filter((z) => !primarySet.has(z)),
-      );
+      const { primary, secondary } = targetVolumeRoles(exercise);
+      const primarySet = new Set(primary);
+      const secondarySet = new Set(secondary);
       const effort = OneRepMaxFormulas.setEffortProfile(set.reps, set.rir);
 
       for (const group of GROUPS) {

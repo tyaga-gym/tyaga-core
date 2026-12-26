@@ -271,6 +271,8 @@ export type ExecutionProfile = {
   stance?: string;
   attachment?: string;
   benchAngle?: number;
+  /** Направление движения локтей к корпусу или в стороны, не угол сгибания сустава. */
+  elbowPath?: "tucked" | "flared";
   torsoAngle?: number;
   startAngle?: number;
   endAngle?: number;

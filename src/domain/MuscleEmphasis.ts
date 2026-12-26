@@ -1,5 +1,6 @@
 import { EXERCISE_PROFILES_V3, type HypertrophyRegionId } from "./BiomechanicsCatalogV3";
 import { AnalyticsFacts } from "./AnalyticsFacts";
+import { hasCatalogGeometry } from "./SetTechnique";
 import { ExecutionIdentity } from "./ExecutionIdentity";
 import type { MuscleReadinessGroupV2Id } from "./MuscleReadiness";
 import { targetVolumeRoles } from "./TargetVolumeRoles";
@@ -52,7 +53,6 @@ export function setEmphasis(entry: WorkoutExercise, set: SetEntry, exercise: Exe
     return;
   }
   // Не переносим стандартный профиль на неизвестный диапазон углов или изменённый наклон.
-  if (!profile || !targets.size || execution?.startAngle != null || execution?.endAngle != null ||
-      execution?.benchAngle != null || execution?.torsoAngle != null) return;
+  if (!profile || !targets.size || !hasCatalogGeometry(exercise, execution)) return;
   return { position: profile.resistanceProfile, source: "catalog", targets: [...targets] };
 }

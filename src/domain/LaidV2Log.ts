@@ -50,9 +50,8 @@ export class LaidV2Log {
   }
 
   static working(entry: WorkoutExercise, set: SetEntry): boolean {
-    const rom = ExecutionIdentity.profile(entry, set)?.rom;
     return set.done && !set.warmup && (!set.kind || set.kind === "normal") && set.reps > 0 &&
-      (rom === undefined || rom === "full") && exerciseForEntry(entry)?.recording.type !== "duration";
+      ExecutionIdentity.supportsMax(entry, set) && exerciseForEntry(entry)?.recording.type !== "duration";
   }
 
   static mod(entry: WorkoutExercise, set: SetEntry, patch: { loadKg?: number; reps?: number; rir?: number; restSeconds?: number }, mode: V2SetMode): SetEntry {

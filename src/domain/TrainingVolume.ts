@@ -74,7 +74,7 @@ export class TrainingVolume {
     if (
       !spec?.e1rmEligible ||
       spec.type === "duration" ||
-      ExecutionIdentity.isPartialRom(entry, set) ||
+      !ExecutionIdentity.supportsMax(entry, set) ||
       !AnalyticsFacts.validSet(set, entry) ||
       !set.done ||
       set.warmup ||

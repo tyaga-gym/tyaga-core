@@ -9,6 +9,11 @@ import { PersonalRecordsCalculator } from "../src/domain/PersonalRecords";
 import { TrainingVolume } from "../src/domain/TrainingVolume";
 import { OneRepMaxFormulas } from "../src/domain/OneRepMaxFormulas";
 import { BiomechanicsEngine } from "../src/domain/BiomechanicsEngine";
+import { DeloadEngine } from "../src/domain/DeloadEngine";
+import { SmartRestPlanner } from "../src/domain/SmartRestPlanner";
+import { SubstitutionPolicy } from "../src/domain/SubstitutionPolicy";
+import { WorkoutSetRest } from "../src/domain/WorkoutSetRest";
+import { isHeavyCompoundAux } from "../src/domain/laidDupData";
 import { MuscleReadiness } from "../src/domain/MuscleReadiness";
 import { LaidDupPlan } from "../src/domain/LaidDupPlan";
 import { TrainingProgram } from "../src/domain/TrainingProgram";
@@ -33,6 +38,43 @@ function makeDone(
   }));
   return w;
 }
+
+test("Изоляция остаётся изоляцией при смене снаряда, работе лопатки и наличии помощников", () => {
+  const rest = new SmartRestPlanner();
+  for (const id of ["fly-db-flat", "fly", "pec-deck-fly", "high-cable-fly", "lateral", "lateral-cable-single", "lateral-machine", "pullover-cable", "rear-delt-fly"]) {
+    const ex = exerciseById(id)!;
+    assert.equal(rest.classify(ex), "isolation", id);
+    assert.equal(BiomechanicsEngine.loadClass(ex), "isolation", id);
+    assert.equal(DeloadEngine.axialLoadMultiplier(ex), 0.15, id);
+    assert.equal(isHeavyCompoundAux(id), false, id);
+    assert.equal(SubstitutionPolicy.classify(exerciseById("bench"), ex, { hasOwnHistory: true }).prescriptionMode, "rir_range", id);
+  }
+  for (const id of ["bench", "flat-db-press", "close-grip-bench", "row-chest-supported", "facepull-er"]) {
+    assert.equal(BiomechanicsEngine.loadClass(exerciseById(id)), "compound", id);
+  }
+  const [fly, raise, squat] = makeWorkout(["fly-db-flat", "lateral", "squat"]).exercises;
+  const context = { fallbackSeconds: 120, inDeload: false };
+  assert.equal(WorkoutSetRest.forSet(fly, 0, true, { ...context, nextEntry: raise }).seconds, 15);
+  assert.equal(WorkoutSetRest.forSet(fly, 0, true, { ...context, nextEntry: squat }).seconds, 45);
+  assert.equal(WorkoutSetRest.forSet(squat, 0, true, { ...context, nextEntry: fly }).seconds, 45);
+});
+
+test("Несколько подходов одного упражнения не доказывают, что недельная нагрузка сбалансирована", () => {
+  const date = "2026-10-12";
+  const bench = makeDone("bench", date, [2, 2, 2, null].map(rir => ({ weight: 70, reps: 8, rir })));
+  const report = BiomechanicsEngine.analyzeWeek([bench], date, { now: new Date(`${date}T12:00:00Z`), timeZone: "UTC" });
+  const summary = report.signals.find(s => s.id === "balanced-week")!;
+  assert.match(summary.detail, /3 из 4/);
+  assert.doesNotMatch(`${summary.title} ${summary.detail}`, /ровно|хороший баланс/i);
+});
+
+test("Охват RIR в тексте сигнала учитывает только подходы с повторами", () => {
+  const holds = timedHolds();
+  const bench = makeDone("bench", holds.date, [2, null, null, null].map(rir => ({ weight: 70, reps: 8, rir })));
+  const report = BiomechanicsEngine.analyzeWeek([holds, bench], holds.date, { now: new Date(`${holds.date}T12:00:00Z`), timeZone: "UTC" });
+  assert.equal(report.workingSets, 11);
+  assert.match(report.signals.find(s => s.id === "low-rir-coverage")!.detail, /1 из 4 подходов с повторами/);
+});
 
 test("every curated chest exercise maps to an explicit chest subhead and dip-weighted uses shoulder flexion", () => {
   const chestExercises = EXERCISES.filter((e) =>

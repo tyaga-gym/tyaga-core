@@ -16,6 +16,17 @@ const entry = (id: string, ...sets: SetEntry[]): WorkoutExercise => ({ ...makeEx
 const workout = (...exercises: WorkoutExercise[]): Workout => ({ ...makeWorkout([], [], "UTC"), date: "2026-11-11", exercises, createdAt: now.toISOString() });
 const report = (w: Workout, history: Workout[] = []) => sessionMuscleLoad(w, history, DEFAULT_SETTINGS, now);
 
+test("Снятые стоп-сетом строки не остаются в плане мышц и не сдвигают номер следующего рабочего подхода", () => {
+  const removed = work({ done: false, droppedBy: "stop_set" });
+  const w = workout(entry("bench", work(), removed, work()), entry("triceps-push", work({ done: false, droppedBy: "stop_set" })));
+  const { planned, done, editable, zones } = report(w);
+  assert.deepEqual([planned, done], [2, 2]);
+  assert.deepEqual(editable.map(item => item.number), [1, 2]);
+  assert.equal(zones.find(z => z.id === "chest")!.directPlan, 2);
+  const tri = zones.find(z => z.id === "triceps")!;
+  assert.deepEqual([tri.directPlan, tri.indirectPlan, tri.sources.length, tri.sources[0].planned], [0, 2, 1, 2]);
+});
+
 test("Список тренировки и недельная цель отделены от пересечения прямой работы и помощи", () => {
   const w = workout(entry("bench", work(), work({ rir: 4 }), work({ rir: null })),
     entry("triceps-push", work(), work(), work({ done: false, reps: 0, weight: 0 })));

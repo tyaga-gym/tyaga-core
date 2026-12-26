@@ -4,6 +4,7 @@ import { entryName, exerciseForEntry } from "../lib/catalog";
 import type { ExecutionProfile, Muscle, SetEntry, Settings, Workout, WorkoutExercise } from "../lib/types";
 import { AnalyticsFacts } from "./AnalyticsFacts";
 import { groupZone, setEmphasis } from "./MuscleEmphasis";
+import { withSetTechnique } from "./SetTechnique";
 import { SetCompleteness } from "./SetCompleteness";
 import { targetVolumeRoles } from "./TargetVolumeRoles";
 import { TrainingAnalytics } from "./TrainingAnalytics";
@@ -38,13 +39,7 @@ const anatomy = new Map(ANATOMICAL_MUSCLES.map(m => [m.id, m]));
 
 /** Меняем только ROM одной исходной строки. Сброс снова наследует настройки упражнения. */
 export function withSetRom(set: SetEntry, rom: ExecutionProfile["rom"]): SetEntry {
-  const execution = { ...set.execution };
-  if (rom) execution.rom = rom;
-  else delete execution.rom;
-  const result = { ...set };
-  if (Object.keys(execution).length) result.execution = execution;
-  else delete result.execution;
-  return result;
+  return withSetTechnique(set, { rom });
 }
 
 /** Счётчики списка — не факты. Например, у ещё пустого подхода может не быть повторов. */
@@ -86,7 +81,7 @@ export function sessionMuscleLoad(workout: Workout, history: Workout[], settings
     }
     let number = 0;
     for (const row of entry.sets) {
-      if (row.warmup || seen.has(row.id)) continue;
+      if (row.warmup || row.droppedBy || seen.has(row.id)) continue;
       seen.add(row.id);
       number++;
       planned++;

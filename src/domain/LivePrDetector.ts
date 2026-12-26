@@ -38,7 +38,7 @@ export class LivePrDetector {
         if (!def?.recording.e1rmEligible || def.recording.type === "duration") continue;
         for (const s of e.sets) {
           if (!s.done || s.warmup || s.weight <= 0 || s.reps < 1 || s.reps > 12) continue;
-          if (ExecutionIdentity.isPartialRom(e, s)) continue;
+          if (!ExecutionIdentity.supportsMax(e, s)) continue;
           const e1rm = OneRepMaxFormulas.round(OneRepMaxFormulas.epley(s.weight, s.reps));
           const key = ExecutionIdentity.key(e, s);
           const prev = this.historicalBest.get(key) ?? 0;
@@ -58,7 +58,7 @@ export class LivePrDetector {
   /** Проверяет, побил ли выполненный подход исторический рекорд упражнения в том же профиле исполнения. */
   checkSet(entry: WorkoutExercise, set: SetEntry): LivePrHit | null {
     if (!set.done || set.warmup || set.weight <= 0 || set.reps < 1 || set.reps > 12) return null;
-    if (ExecutionIdentity.isPartialRom(entry, set)) return null;
+    if (!ExecutionIdentity.supportsMax(entry, set)) return null;
     const def = exerciseForEntry(entry);
     if (!def?.recording.e1rmEligible || def.recording.type === "duration") return null;
     const key = ExecutionIdentity.key(entry, set);

@@ -1,7 +1,9 @@
 import { MUSCLES, ANATOMICAL_MUSCLES } from "../data/muscles";
-import { exerciseById } from "../lib/catalog";
+import { resolveMuscleMapping, targetVolumeRoles } from "./TargetVolumeRoles";
 import type { Workout, Settings, MuscleLoad, Exercise } from "../lib/types";
 import { AnalyticsFacts, type FactsOptions } from "./AnalyticsFacts";
+import { ExecutionIdentity } from "./ExecutionIdentity";
+import { recordedTechnique, type Technique } from "./SetTechnique";
 import { MuscleParticipation } from "./MuscleParticipation";
 export interface AnalysisOptions extends FactsOptions {
   mapping?: "recorded" | "current";
@@ -13,10 +15,13 @@ export class TrainingAnalytics {
     private workouts: Workout[],
     private options: AnalysisOptions = {},
   ) {}
-  *observations(): Generator<{ exercise: Exercise; count: number; muscleModelRevision: number }> {
+  *observations(): Generator<{ exercise: Exercise; count: number; muscleModelRevision: number; technique?: Technique }> {
     for (const fact of new AnalyticsFacts(this.workouts, this.options).sets()) {
-      const exercise = this.options.mapping === "current" ? exerciseById(fact.entry.exerciseId) : fact.exercise;
-      if (exercise) yield { exercise, count: 1, muscleModelRevision: this.options.mapping === "current" ? 1 : fact.entry.muscleModelRevision ?? 1 };
+      const exercise = resolveMuscleMapping(fact, this.options.mapping);
+      if (exercise) yield {
+        exercise, count: 1, muscleModelRevision: this.options.mapping === "current" ? 1 : fact.entry.muscleModelRevision ?? 1,
+        technique: recordedTechnique(fact.exercise, ExecutionIdentity.profile(fact.entry, fact.set)),
+      };
     }
   }
   zoneLoad(settings?: Settings): MuscleLoad[] {
@@ -31,19 +36,15 @@ export class TrainingAnalytics {
     }));
     const zones = new Map(ANATOMICAL_MUSCLES.map((m) => [m.id, m.zone]));
     for (const { exercise, count } of this.observations()) {
-      // Упражнение «Моё» без разметки каталога, но с отмеченными группами: группы считаем основными.
-      const e =
-        !exercise.primary.length && exercise.custom?.declaredZones?.length
-          ? { ...exercise, primary: exercise.custom.declaredZones }
-          : exercise;
+      const { primary, secondary } = targetVolumeRoles(exercise);
       const stabilizers = new Set(
-        e.muscles
+        exercise.muscles
           .filter((m) => m.role === "stabilizer")
           .map((m) => zones.get(m.muscleId)),
       );
       for (const load of loads) {
-        if (e.primary.includes(load.id)) load.direct += count;
-        else if (e.secondary.includes(load.id)) load.indirect += count;
+        if (primary.includes(load.id)) load.direct += count;
+        else if (secondary.includes(load.id)) load.indirect += count;
         if (stabilizers.has(load.id)) load.stabilizing += count;
       }
     }
@@ -61,8 +62,8 @@ export class TrainingAnalytics {
       stabilizing: 0,
     }));
     const byId = new Map(rows.map((r) => [r.id, r]));
-    for (const { exercise, count, muscleModelRevision } of this.observations()) {
-      for (const role of MuscleParticipation.roles(exercise,muscleModelRevision)) {
+    for (const { exercise, count, muscleModelRevision, technique } of this.observations()) {
+      for (const role of MuscleParticipation.roles(exercise, muscleModelRevision, technique)) {
         const row = byId.get(role.muscleId);
         if (!row) continue;
         row[

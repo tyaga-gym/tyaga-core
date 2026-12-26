@@ -3,6 +3,7 @@ import { targetVolumeRoles } from "./TargetVolumeRoles";
 import { LaidV2Log } from "./LaidV2Log";
 import { ENERGY_CAPACITY_MULTIPLIER } from "./AdaptiveNutritionEngine";
 import { AnalyticsFacts } from "./AnalyticsFacts";
+import { isMultiJoint } from "./MovementPattern";
 import { ExecutionIdentity } from "./ExecutionIdentity";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
 import { workingSets as workingSetsText } from "../lib/quantity";
@@ -464,11 +465,7 @@ export class DeloadEngine {
     ) {
       return 1.5;
     }
-    const isMultiJoint =
-      exercise.jointActions.length >= 2 ||
-      exercise.primary.length >= 2 ||
-      (exercise.secondary.length > 0 && exercise.recording.loadMode !== "machine_stack");
-    if (!isMultiJoint) return 0.15;
+    if (!isMultiJoint(exercise)) return 0.15;
     if (exercise.recording.loadMode === "machine_stack") return 0.5;
     return 1.0;
   }

@@ -5,6 +5,7 @@ import { AnalyticsFacts } from "./AnalyticsFacts";
 import { ExecutionIdentity } from "./ExecutionIdentity";
 import { LaidV2Log } from "./LaidV2Log";
 import { LaidV2Progression } from "./LaidV2Progression";
+import { recordedTechnique } from "./SetTechnique";
 import { MuscleParticipation } from "./MuscleParticipation";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
 import { SetCompleteness } from "./SetCompleteness";
@@ -78,10 +79,11 @@ const zones = new Map(ANATOMICAL_MUSCLES.map(m => [m.id, m.zone]));
 
 // Анатомия даёт одну сильнейшую роль на мышцу. Целевой объём может её понизить
 // (трицепс в обычном жиме), но не повышает помощника из той же зоны до основной мышцы.
-function muscleCredits(exercise: Exercise, entry: WorkoutExercise) {
+function muscleCredits(exercise: Exercise, entry: WorkoutExercise, set: SetEntry) {
   const { primary, secondary } = targetVolumeRoles(exercise);
   const credits = new Map<AnatomicalMuscle, 1 | 0.5>();
-  for (const { muscleId, role } of MuscleParticipation.roles(exercise, entry.muscleModelRevision)) {
+  const technique = recordedTechnique(exercise, ExecutionIdentity.profile(entry, set));
+  for (const { muscleId, role } of MuscleParticipation.roles(exercise, entry.muscleModelRevision, technique)) {
     const zone = zones.get(muscleId);
     if (!zone || role === "stabilizer") continue;
     if (primary.includes(zone)) credits.set(muscleId, role === "primary" ? 1 : 0.5);
@@ -96,7 +98,7 @@ export function priorHardWork(entries: readonly WorkoutExercise[], current: Work
   const side = set.performedSides ?? current.performedSides ?? "both";
   const sides = side === "both" ? ["left", "right"] : [side];
   // Парный подход действует на обе стороны, но порог каждая набирает самостоятельно.
-  const targets = [...muscleCredits(exercise, current)]
+  const targets = [...muscleCredits(exercise, current, set)]
     .filter(([, credit]) => credit === 1)
     .flatMap(([muscleId]) => sides.map(side => ({ muscleId, side, total: 0, assisted: false })));
   const identity = ExecutionIdentity.key(current, set);
@@ -105,11 +107,8 @@ export function priorHardWork(entries: readonly WorkoutExercise[], current: Work
   for (const entry of entries) {
     const other = exerciseForEntry(entry);
     if (!other) continue;
-    const credits = muscleCredits(other, entry);
-    const shared = targets.filter(target => credits.has(target.muscleId));
-    if (entry.exerciseId !== current.exerciseId && !shared.length) continue;
     for (const prior of entry.sets) {
-      if (!prior.done || prior.warmup || (prior.kind && prior.kind !== "normal") || seen.has(prior.id)) continue;
+      if (!prior.done || prior.warmup || prior.droppedBy || (prior.kind && prior.kind !== "normal") || seen.has(prior.id)) continue;
       const rir = v2 || prior.laidV2?.plan ? LaidV2Log.actualRir(prior) : prior.rir;
       const priorSide = prior.performedSides ?? entry.performedSides ?? "both";
       if (rir == null || rir > 2 || (side !== "both" && priorSide !== "both" && priorSide !== side) ||
@@ -119,9 +118,11 @@ export function priorHardWork(entries: readonly WorkoutExercise[], current: Work
         same++;
         if (same >= 2) return "movement";
       }
-      for (const target of shared) {
+      const credits = muscleCredits(other, entry, prior);
+      for (const target of targets) {
         if (priorSide !== "both" && priorSide !== target.side) continue;
-        const credit = credits.get(target.muscleId)!;
+        const credit = credits.get(target.muscleId);
+        if (!credit) continue;
         target.total += credit;
         if (credit === 0.5) target.assisted = true;
       }

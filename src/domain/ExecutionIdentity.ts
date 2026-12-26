@@ -1,3 +1,4 @@
+import { elbowLabels, ROW_GRIPS } from "./SetTechnique";
 import type { ExecutionProfile, SetEntry, WorkoutExercise } from "../lib/types";
 
 /** Stable comparison identity; a machine ID never changes anatomical roles. */
@@ -30,6 +31,11 @@ export class ExecutionIdentity {
     const rom = set.execution?.rom ?? entry.execution?.rom;
     return rom === "shortened_partial" || rom === "lengthened_partial";
   }
+  /** В архиве без указания ROM считаем амплитуду обычной. «Другая» не подтверждает полную. */
+  static supportsMax(entry: WorkoutExercise, set: SetEntry): boolean {
+    const rom = set.execution?.rom ?? entry.execution?.rom;
+    return rom === undefined || rom === "full";
+  }
   static readonly romLabels = {
     full: "полная амплитуда",
     lengthened_partial: "частичная в растянутой позиции",
@@ -47,7 +53,8 @@ export class ExecutionIdentity {
           ? "правая сторона"
           : undefined,
       p?.rom ? rom[p.rom] : undefined,
-      p?.grip,
+      p?.elbowPath && (p.grip === ROW_GRIPS.close || p.grip === ROW_GRIPS.wide) ? p.grip.split(",")[0] : p?.grip,
+      p?.elbowPath && elbowLabels[p.elbowPath],
       p?.attachment,
       p?.stance,
       p?.benchAngle === undefined ? undefined : `скамья ${p.benchAngle}°`,

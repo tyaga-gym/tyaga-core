@@ -1,4 +1,5 @@
 import { AnalyticsFacts, type RejectedSetReason, type SetFact } from "./AnalyticsFacts";
+import { ExecutionIdentity } from "./ExecutionIdentity";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
 import { TrainingVolume } from "./TrainingVolume";
 import { browserTimeZone, isCalendarDate, localDate, trailingWindow } from "../lib/calendar";
@@ -212,8 +213,7 @@ export class WeakLinkAnalyzer {
     if (recording.type === "duration") return "time";
     if (set.reps > 15) return "highReps";
     if (recording.loadMode === "legacy_unspecified") return "unknownUnits";
-    const rom = set.execution?.rom ?? entry.execution?.rom;
-    if (rom === "shortened_partial" || rom === "lengthened_partial") return "partialRom";
+    if (!ExecutionIdentity.supportsMax(entry, set)) return "partialRom";
     const sides = set.performedSides ?? entry.performedSides;
     if (recording.laterality === "unilateral" && (sides !== "both" || recording.repsMode !== "per_side")) return "oneSide";
 

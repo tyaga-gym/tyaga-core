@@ -10,6 +10,8 @@ import { LaidV2Progression } from "./LaidV2Progression";
 import { resolveMuscleMapping, targetVolumeRoles } from "./TargetVolumeRoles";
 import { isAxialExercise } from "./laidDupData";
 import { LaidDupPlan, type LaidDay } from "./LaidDupPlan";
+import { recordedTechnique } from "./SetTechnique";
+import { isMultiJoint } from "./MovementPattern";
 import { MuscleParticipation } from "./MuscleParticipation";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
 import { TrainingVolume } from "./TrainingVolume";
@@ -137,13 +139,7 @@ export class BiomechanicsEngine {
     ) {
       return "axial_compound";
     }
-    const primaryZones = new Set(exercise.primary);
-    const hasAssist = exercise.secondary.length > 0;
-    const isMultiJoint =
-      exercise.jointActions.length >= 2 ||
-      primaryZones.size >= 2 ||
-      (hasAssist && exercise.recording.loadMode !== "machine_stack");
-    return isMultiJoint ? "compound" : "isolation";
+    return isMultiJoint(exercise) ? "compound" : "isolation";
   }
 
   /** Коэффициент системной усталости по типу упражнения. */
@@ -176,7 +172,7 @@ export class BiomechanicsEngine {
     const sfr = stimulus !== null && fatigueCost !== null && fatigueCost > 0
       ? round2(stimulus / fatigueCost) : null;
     const rirAdjustedE1rm =
-      exercise?.recording.e1rmEligible && set.weight > 0 && !ExecutionIdentity.isPartialRom(entry, set)
+      exercise?.recording.e1rmEligible && set.weight > 0 && ExecutionIdentity.supportsMax(entry, set)
         ? OneRepMaxFormulas.rirAdjustedEpley(set.weight, set.reps, rir)
         : null;
 
@@ -251,6 +247,7 @@ export class BiomechanicsEngine {
     const repZones = { strength: 0, hypertrophy: 0, endurance: 0 };
     const rirBands = { high: 0, moderate: 0, light: 0, unknown: 0 };
 
+    let chestSetsWithEmphasis = 0;
     let effectiveSetsTotal = 0;
     let hardSets = 0;
     let failureSets = 0;
@@ -310,7 +307,11 @@ export class BiomechanicsEngine {
       for (const z of targets.secondary) credit(z, 0.5);
 
       const rev = options.mapping === "current" ? 1 : (fact.entry.muscleModelRevision ?? 1);
-      const roles = MuscleParticipation.roles(exercise, rev);
+      const technique = recordedTechnique(fact.exercise, ExecutionIdentity.profile(fact.entry, fact.set));
+      const roles = MuscleParticipation.roles(exercise, rev, technique);
+      if (roles.some(r => r.role === "primary" && r.muscleId.startsWith("pectoralis-") && r.muscleId !== "pectoralis-major")) {
+        chestSetsWithEmphasis++;
+      }
       for (const role of roles) {
         if (role.muscleId === "pectoralis-clavicular") {
           if (role.role === "primary") chestHeads.upper.direct += 1;
@@ -395,17 +396,16 @@ export class BiomechanicsEngine {
         signals.push({
           id: "delt-imbalance",
           severity: "info",
-          title: "Перекос плеч в переднюю дельту",
-          detail: `Передняя дельта: ${round1(frontDeltWork)} экв. подх., задняя: ${round1(rearDeltWork)}. Добавь обратный пек-дек или тягу к лицу.`,
+          title: "Больше подходов с участием передней дельты",
+          detail: `По модели за неделю: передняя дельта — ${round1(frontDeltWork)} экв. подх., задняя — ${round1(rearDeltWork)}. Если задняя дельта в приоритете, проверь её объём в плане.`,
         });
       }
-      const chestTotal = chestHeads.upper.direct + chestHeads.mid.direct + chestHeads.lower.direct;
-      if (chestTotal >= 8 && chestHeads.upper.direct === 0) {
+      if (chestSetsWithEmphasis >= 8 && chestHeads.upper.direct === 0) {
         signals.push({
           id: "chest-upper-gap",
           severity: "info",
           title: "Нет прямого акцента на верх груди",
-          detail: "Вся прямая работа груди шла на середину/низ. 2–3 подхода жима на наклонной 30° сбалансируют ключичный пучок.",
+          detail: `В ${chestSetsWithEmphasis} подходах с разметкой пучков основной акцент — середина или низ груди. Если важен верх груди, можно попробовать умеренный наклон скамьи.`,
         });
       }
       if (calvesSplit.soleus >= 4 && calvesSplit.gastrocnemius === 0) {
@@ -421,14 +421,14 @@ export class BiomechanicsEngine {
           id: "low-rir-coverage",
           severity: "info",
           title: "Мало замеров RIR",
-          detail: `Запас повторов подтверждён в ${rirCountAll} из ${workingSets} подходов — оценка отказов и усталости неполная.`,
+          detail: `RIR указан для ${rirCountAll} из ${repSets} подходов с повторами — оценка отказов и усталости неполная.`,
         });
       } else if (!signals.length && rirCountAll >= 3) {
         signals.push({
           id: "balanced-week",
           severity: "ok",
-          title: "Хороший баланс стимула и усталости",
-          detail: `Средний RIR ${round1(rirSumAll / rirCountAll)}, эффективный объём ${round1(effectiveSetsTotal)} подх. — нагрузка распределена ровно.`,
+          title: "За неделю нет предупреждений по записям",
+          detail: `RIR указан для ${rirCountAll} из ${repSets} подходов с повторами. Средний RIR по ним — ${round1(rirSumAll / rirCountAll)}.`,
         });
       }
     }
