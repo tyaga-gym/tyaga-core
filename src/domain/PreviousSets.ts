@@ -10,7 +10,7 @@ export class PreviousSets {
     return working[index] ?? working[working.length - 1];
   }
 
-  /** Поля подхода, которые приходят из прошлого раза. RIR берётся только если он тогда был записан. */
+  /** Вес и повторения можно повторить. RIR относится к конкретному подходу и не переносится. */
   static patch(
     previous: SetEntry,
     options: { timed?: boolean; assistance?: boolean } = {},
@@ -18,9 +18,8 @@ export class PreviousSets {
     return {
       weight: previous.weight,
       reps: previous.reps,
-      rir: previous.rir ?? null,
-      ...(options.timed ? { durationSeconds: previous.durationSeconds ?? 30, rir: null } : {}),
-      ...(options.assistance ? { assistanceKg: previous.assistanceKg ?? 0 } : {}),
+      ...(options.timed && previous.durationSeconds != null ? { durationSeconds: previous.durationSeconds } : {}),
+      ...(options.assistance && previous.assistanceKg != null ? { assistanceKg: previous.assistanceKg } : {}),
     };
   }
 }
