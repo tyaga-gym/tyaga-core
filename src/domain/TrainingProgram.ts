@@ -332,7 +332,9 @@ export class TrainingProgram {
                   ? `Потолок ${stepPolicy.effectiveRepMax} повт. достигнут, а шаг +${r.incrementKg} кг (+${Math.round(relativeJump * 100)}%) слишком резкий. Используй микрошаг, замедленную эксцентрику или вариант на блоке.`
                   : `Шаг +${r.incrementKg} кг — это +${Math.round(relativeJump * 100)}% от ${work[0].weight} кг (слишком резкий скачок). Сначала добавь повторения до ${stepPolicy?.effectiveRepMax ?? range.max + 2} с тем же весом или возьми меньший шаг.`
                 : undefined,
-          sets: sets.map(({ laidV2: _laidV2, droppedBy: _droppedBy, ...s }) => {
+          sets: sets
+            .filter((s) => s.kind !== "reactivation")
+            .map(({ laidV2: _laidV2, timing: _timing, droppedBy: _droppedBy, ...s }) => {
             const idx = s.warmup ? -1 : index++;
             const ref = idx < 0 ? undefined : refs?.length
               ? refs.find((candidate) => candidate.laidV2?.plan?.index === idx) : (work[idx] ?? work.at(-1));
@@ -654,7 +656,9 @@ export class TrainingProgram {
       restSeconds: workout.restSeconds ?? 90,
       exercises: workout.exercises.map((e) => ({
         ...structuredClone(e),
-        sets: e.sets.filter((s) => !s.droppedBy).map(({ laidV2: _laidV2, droppedBy: _droppedBy, ...s }) => ({
+        sets: e.sets
+          .filter((s) => !s.droppedBy && s.kind !== "reactivation")
+          .map(({ laidV2: _laidV2, timing: _timing, droppedBy: _droppedBy, ...s }) => ({
           ...s,
           id: crypto.randomUUID(),
           done: false,

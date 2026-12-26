@@ -33,11 +33,11 @@ test("PersonalRecordsCalculator computes best weight, 1RM and set volume", () =>
   assert.equal(benchPr.bestWeight.reps, 4);
   assert.equal(benchPr.bestWeight.date, "2026-10-08");
 
-  // 95 * (1 + 4/30) = 95 * 1.1333 = 107.7
+  // Anchored Exponential for 95 × 4 ≈ 106.2 kg
   assert.ok(benchPr.bestE1rm !== null);
   assert.equal(benchPr.bestE1rm.weight, 95);
   assert.equal(benchPr.bestE1rm.reps, 4);
-  assert.ok(benchPr.bestE1rm.e1rm >= 107 && benchPr.bestE1rm.e1rm <= 108);
+  assert.ok(benchPr.bestE1rm.e1rm >= 106 && benchPr.bestE1rm.e1rm <= 107);
 
   // Set volume: 70 * 12 = 840 vs 95 * 4 = 380 vs 80 * 8 = 640 vs 90 * 5 = 450
   assert.equal(benchPr.bestSetVolume.volume, 840);

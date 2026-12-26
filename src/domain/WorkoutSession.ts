@@ -45,15 +45,16 @@ export class WorkoutSession {
     return { ...this.workout, duration: Math.max(0, Math.min(1440, minutes)) };
   }
   separateCopy(): Workout {
+    const { sessionTiming: _sessionTiming, ...baseWorkout } = this.workout;
     return {
-      ...this.workout,
+      ...baseWorkout,
       id: crypto.randomUUID(),
       revision: 0,
       createdAt: new Date().toISOString(),
       name: `${this.workout.name} (копия)`.slice(0, 120),
       exercises: this.workout.exercises.map((e) => ({
         ...e,
-        sets: e.sets.map(({ laidV2: _laidV2, droppedBy: _droppedBy, ...s }) => ({ ...s, id: crypto.randomUUID() })),
+        sets: e.sets.map(({ laidV2: _laidV2, timing: _timing, droppedBy: _droppedBy, ...s }) => ({ ...s, id: crypto.randomUUID() })),
       })),
     };
   }

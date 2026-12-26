@@ -49,21 +49,21 @@ test("SmartRestPlanner adapts rest duration to movement class, strength reps, wa
 
 test("LivePrDetector detects genuine new e1RM PRs while ignoring first-ever history, warmups, and deloads", () => {
   const history = [
-    makeDone("h1", "2026-11-10", "bench", [{ weight: 80, reps: 8, rir: 2 }]), // e1RM = 101.3
+    makeDone("h1", "2026-11-10", "bench", [{ weight: 80, reps: 8, rir: 2 }]), // e1RM (AnchoredExp) = 102.4
   ];
   const detector = new LivePrDetector(history, "current");
 
   const current = makeDone("current", "2026-11-27", "bench", [
     { weight: 80, reps: 8, rir: 2 }, // equal -> not PR
-    { weight: 85, reps: 8, rir: 1 }, // e1RM = 107.7 -> PR!
+    { weight: 85, reps: 8, rir: 1 }, // e1RM (AnchoredExp) = 108.8 -> PR!
     { weight: 90, reps: 5, rir: 2, warmup: true }, // warmup -> ignored
   ]);
 
   assert.equal(detector.checkSet(current.exercises[0], current.exercises[0].sets[0]), null);
   const hit = detector.checkSet(current.exercises[0], current.exercises[0].sets[1]);
   assert.ok(hit !== null);
-  assert.equal(hit.e1rm, 107.7);
-  assert.equal(hit.previousBest, 101.3);
+  assert.equal(hit.e1rm, 108.8);
+  assert.equal(hit.previousBest, 102.4);
   assert.equal(detector.checkSet(current.exercises[0], current.exercises[0].sets[2]), null);
 
   // Exercise with no prior history should not spam fake PRs

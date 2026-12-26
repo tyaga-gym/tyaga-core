@@ -17,36 +17,31 @@ function doneWorkout(date: string, exerciseId: string, setsCount: number) {
   return w;
 }
 
-test("MuscleReadiness computes freshness and daysAgo from completed working sets", () => {
+test("MuscleReadiness V2 computes readiness and ignores future, unfinished, and warmup sets", () => {
   const workouts = [
     doneWorkout("2026-11-22", "bench", 4),
     doneWorkout("2026-11-21", "squat", 5),
     doneWorkout("2026-11-18", "pullup", 3),
   ];
 
-  const items = MuscleReadiness.fromWorkouts(workouts, "2026-11-22");
+  const items = MuscleReadiness.fromWorkoutsV2(workouts, "2026-11-22", "UTC");
   const byId = Object.fromEntries(items.map((x) => [x.id, x]));
 
-  assert.equal(byId.chest.state, "fatigued");
-  assert.equal(byId.chest.daysAgo, 0);
-  assert.equal(byId.chest.lastSets, 4);
-  assert.equal(byId.chest.statusText, "Сегодня");
+  assert.equal(byId.chest.hasRecentLoad, true);
+  assert.ok(byId.chest.readinessPct < 75);
+  assert.equal(byId.chest.directSets10d, 4);
 
-  assert.equal(byId.legs.state, "recovering");
-  assert.equal(byId.legs.daysAgo, 1);
-  assert.equal(byId.legs.lastSets, 5);
-  assert.equal(byId.legs.statusText, "Вчера");
+  assert.equal(byId.quads.hasRecentLoad, true);
+  assert.equal(byId.quads.directSets10d, 5);
 
-  assert.equal(byId.back.state, "ready");
-  assert.equal(byId.back.daysAgo, 4);
-  assert.equal(byId.back.ratio, 1);
+  assert.equal(byId.lats_upper_back.hasRecentLoad, true);
+  assert.ok(byId.lats_upper_back.readinessPct > byId.chest.readinessPct);
 
-  assert.equal(byId.shoulders.state, "ready");
-  assert.equal(byId.shoulders.daysAgo, null);
-  assert.equal(byId.shoulders.statusText, "Готовы");
+  assert.equal(byId.calves.hasRecentLoad, false);
+  assert.equal(byId.calves.readinessPct, 100);
 });
 
-test("MuscleReadiness ignores future workouts and unfinished or warmup sets", () => {
+test("MuscleReadiness V2 ignores future workouts and unfinished or warmup sets", () => {
   const future = doneWorkout("2026-11-25", "bench", 4);
   const unfinished = makeWorkout(["squat"], [], "UTC");
   unfinished.date = "2026-11-22";
@@ -56,10 +51,10 @@ test("MuscleReadiness ignores future workouts and unfinished or warmup sets", ()
   warmupOnly.exercises[0].sets[0].done = true;
   warmupOnly.exercises[0].sets[0].warmup = true;
 
-  const items = MuscleReadiness.fromWorkouts([future, unfinished, warmupOnly], "2026-11-22");
+  const items = MuscleReadiness.fromWorkoutsV2([future, unfinished, warmupOnly], "2026-11-22", "UTC");
   for (const item of items) {
-    assert.equal(item.daysAgo, null);
-    assert.equal(item.state, "ready");
+    assert.equal(item.hasRecentLoad, false);
+    assert.equal(item.readinessPct, 100);
   }
 });
 

@@ -44,7 +44,7 @@ export class LivePrDetector {
         for (const s of e.sets) {
           if (!s.done || s.warmup || s.weight <= 0 || s.reps < 1 || s.reps > 12) continue;
           if (isPartialRom(e, s)) continue;
-          const e1rm = OneRepMaxFormulas.round(OneRepMaxFormulas.epley(s.weight, s.reps));
+          const e1rm = OneRepMaxFormulas.round(OneRepMaxFormulas.anchoredE1rm(s.weight, s.reps));
           const key = ExecutionIdentity.key(e, s);
           const prev = this.historicalBest.get(key) ?? 0;
           if (e1rm > prev) this.historicalBest.set(key, e1rm);
@@ -70,7 +70,7 @@ export class LivePrDetector {
     const previousBest = this.historicalBest.get(key);
     if (!previousBest || previousBest <= 0) return null;
 
-    const e1rm = OneRepMaxFormulas.round(OneRepMaxFormulas.epley(set.weight, set.reps));
+    const e1rm = OneRepMaxFormulas.round(OneRepMaxFormulas.anchoredE1rm(set.weight, set.reps));
     const deltaKg = Math.round((e1rm - previousBest) * 10) / 10;
     if (deltaKg < 0.5) return null;
     return { e1rm, previousBest, deltaKg };

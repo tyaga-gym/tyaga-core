@@ -70,7 +70,7 @@ const emptyGoal = { targetWeightKg: null, startWeightKg: null };
 
 function assertEmpty(tracker: BodyweightTracker): void {
   assert.deepEqual(tracker.getEntries(), []);
-  assert.deepEqual(tracker.getTrend(), []);
+  assert.deepEqual(tracker.getAdaptiveTrend(), []);
   assert.equal(tracker.getStats(), null);
   assert.deepEqual(tracker.getWeeklyRate(), {
     rateKgPerWeek: 0,
@@ -158,10 +158,11 @@ test("BodyweightTracker preserves real entries, IDs and notes and only sorts the
   const raw = JSON.stringify(realEntries, null, 2);
   const { storage, writes } = memoryStorage({ [entriesKey]: raw });
   const tracker = new BodyweightTracker("user-123");
+  assert.equal(tracker.getEntries().length, 2);
   assert.deepEqual(tracker.getEntries(), [realEntries[1], realEntries[0]]);
   assert.equal(tracker.getStats()?.count, 2);
   assert.equal(tracker.getStats()?.currentKg, 79.5);
-  assert.equal(tracker.getTrend().length, 2);
+  assert.equal(tracker.getAdaptiveTrend().length, 2);
   assert.equal(storage.getItem(entriesKey), raw);
   assert.deepEqual(writes, []);
 });
@@ -215,7 +216,7 @@ test("BodyweightTracker adds only requested entries, updates the same day and re
     totalChangeKg: 0,
     count: 1,
   });
-  assert.equal(tracker.getTrend()[0].emaKg, 80.5);
+  assert.equal(tracker.getAdaptiveTrend()[0].emaKg, 80.5);
   assert.equal(writes.length, 1);
   const updated = tracker.addEntry(80.2, "2026-11-08", "Повторный замер");
   assert.equal(updated.id, added.id);
@@ -353,12 +354,12 @@ test("BodyweightTracker does not fall back to unbound data when a cloud binding 
   assert.deepEqual(tracker.getGoal(), emptyGoal);
 });
 
-test("EMA accounts for calendar gaps and remote goals do not create weights", () => {
+test("Huber-EWMA adaptive trend smooths jumps across calendar gaps and goals stay separate", () => {
   memoryStorage();
   const t = new BodyweightTracker("user-123");
   t.addEntry(60, "2026-10-20");
   t.addEntry(64, "2026-10-27");
-  assert.ok(t.getTrend()[1].emaKg > 63);
+  assert.ok(t.getAdaptiveTrend()[1].emaKg > 60 && t.getAdaptiveTrend()[1].emaKg < 64);
   t.setGoal(90);
   assert.equal(t.getEntries().length, 2);
 });

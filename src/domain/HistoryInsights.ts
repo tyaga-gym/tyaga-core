@@ -10,7 +10,7 @@ import {
   type WorkoutExercise,
 } from "../lib/model";
 
-/** Лучший рабочий подход упражнения по расчётному 1ПМ (Эпли). */
+/** Лучший рабочий подход упражнения по расчётному 1ПМ (Anchored Exponential). */
 export type BestSet = { setId: string; e1rm: number };
 
 export type ExerciseInsight = {

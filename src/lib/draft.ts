@@ -1,4 +1,5 @@
 import { LaidV2Log } from "../domain/LaidV2Log";
+import { SessionTelemetry, type ManualPauseInterval } from "../domain/SessionTelemetry";
 import { WorkoutIdleClock, type ClockActivity } from "../domain/WorkoutIdleClock";
 import { WorkoutRestTimer } from "../domain/WorkoutRestTimer";
 import { WorkoutUndo, type WorkoutRemoval } from "../domain/WorkoutUndo";
@@ -23,6 +24,14 @@ export type Draft = {
   restFocus?: { exerciseId: string; setId: string };
   restUntil: number | null;
   pausedRest: number | null;
+  /** Timestamp when the current rest started (used for seamless overtime tracking after 00:00). */
+  restStartedAt?: number | null;
+  /** Planned duration in seconds of the current rest interval. */
+  restPlannedSec?: number | null;
+  /** Manual pause windows recorded by toggling the workout clock. */
+  manualPauses?: ManualPauseInterval[];
+  /** Per-set overrides where the athlete chose "Засчитать как отдых" on an auto-trimmed idle gap. */
+  idleOverrides?: Record<string, boolean>;
   manualDuration: boolean;
   /** Начата через «Записать тренировку»: в шапке видна дата записи (R07-REQ04). */
   retro?: boolean;
@@ -124,15 +133,64 @@ export function parseDraft(text: string | null, mode: "restore" | "handoff" = "r
     const clockValid =
       d.clock && Number.isFinite(d.clock.elapsedMs) && d.clock.elapsedMs >= 0;
     const normalizedExercises = (d.workout.exercises as WorkoutExercise[]).map((e) =>
-      normalizeWorkoutEntry(e.sets.some((s) => s.laidV2 !== undefined) ? {
-        ...e,
-        sets: e.sets.map((s) => s.laidV2 === undefined ? s : { ...s, laidV2: LaidV2Log.normalize(s.laidV2) }),
-      } : e),
+      normalizeWorkoutEntry(
+        e.sets.some((s) => s.laidV2 !== undefined || s.timing !== undefined)
+          ? {
+              ...e,
+              sets: e.sets.map((s) => {
+                const nextLaid = s.laidV2 === undefined ? undefined : LaidV2Log.normalize(s.laidV2);
+                const nextTiming = s.timing === undefined ? undefined : SessionTelemetry.normalizeSetTiming(s.timing);
+                if (nextLaid === s.laidV2 && nextTiming === s.timing) return s;
+                return {
+                  ...s,
+                  ...(nextLaid !== undefined ? { laidV2: nextLaid } : {}),
+                  ...(nextTiming !== undefined ? { timing: nextTiming } : {}),
+                };
+              }),
+            }
+          : e,
+      ),
     );
-    const exercisesChanged = normalizedExercises.some((e, i) => e !== d.workout.exercises[i]);
+    const normalizedSessionTiming =
+      d.workout.sessionTiming === undefined
+        ? undefined
+        : SessionTelemetry.normalizeSessionTiming(d.workout.sessionTiming);
+    const exercisesChanged =
+      normalizedExercises.some((e, i) => e !== d.workout.exercises[i]) ||
+      normalizedSessionTiming !== d.workout.sessionTiming;
+    const manualPauses: ManualPauseInterval[] | undefined = Array.isArray(d.manualPauses)
+      ? d.manualPauses
+          .slice(0, 60)
+          .filter(
+            (p: unknown): p is ManualPauseInterval =>
+              !!p &&
+              typeof p === "object" &&
+              typeof (p as ManualPauseInterval).startedAtMs === "number" &&
+              Number.isFinite((p as ManualPauseInterval).startedAtMs) &&
+              ((p as ManualPauseInterval).endedAtMs === null ||
+                (typeof (p as ManualPauseInterval).endedAtMs === "number" &&
+                  Number.isFinite((p as ManualPauseInterval).endedAtMs))),
+          )
+      : undefined;
+    const idleOverrides: Record<string, boolean> | undefined =
+      d.idleOverrides && typeof d.idleOverrides === "object" && !Array.isArray(d.idleOverrides)
+        ? Object.fromEntries(
+            Object.entries(d.idleOverrides as Record<string, unknown>)
+              .filter(([k, v]) => typeof k === "string" && k.length > 0 && k.length <= 80 && typeof v === "boolean")
+              .slice(0, 120),
+          ) as Record<string, boolean>
+        : undefined;
     const parsed: Draft = {
       ...d,
-      ...(exercisesChanged ? { workout: { ...d.workout, exercises: normalizedExercises } } : {}),
+      ...(exercisesChanged
+        ? {
+            workout: {
+              ...d.workout,
+              exercises: normalizedExercises,
+              ...(normalizedSessionTiming !== undefined ? { sessionTiming: normalizedSessionTiming } : {}),
+            },
+          }
+        : {}),
       activity: WorkoutIdleClock.valid(d.activity) ? { at: d.activity.at, elapsedMs: d.activity.elapsedMs } : undefined,
       idleReview: d.idleReview === true && WorkoutIdleClock.valid(d.activity) && !d.editing && !d.manualDuration && !d.retro,
       removals: Array.isArray(d.removals)
@@ -157,6 +215,14 @@ export function parseDraft(text: string | null, mode: "restore" | "handoff" = "r
           ? { exerciseId: d.restFocus.exerciseId, setId: d.restFocus.setId }
           : undefined,
       ...WorkoutRestTimer.normalize(d.restUntil, d.pausedRest),
+      ...(typeof d.restStartedAt === "number" && Number.isFinite(d.restStartedAt)
+        ? { restStartedAt: d.restStartedAt }
+        : {}),
+      ...(typeof d.restPlannedSec === "number" && Number.isFinite(d.restPlannedSec) && d.restPlannedSec > 0
+        ? { restPlannedSec: Math.round(d.restPlannedSec) }
+        : {}),
+      ...(manualPauses?.length ? { manualPauses } : {}),
+      ...(idleOverrides && Object.keys(idleOverrides).length ? { idleOverrides } : {}),
       manualDuration: d.editing || !!d.manualDuration,
       retro: d.retro === true ? true : undefined,
       owner: typeof d.owner === "string" && d.owner.length <= 80 ? d.owner : undefined,

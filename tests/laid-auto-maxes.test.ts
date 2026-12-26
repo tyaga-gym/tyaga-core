@@ -75,8 +75,8 @@ test("ЛАЙД · авто: несколько лифтов сразу; макс
   const update = LaidDupPlan.autoMaxes(p, workouts, "2026-11-16")!;
   assert.deepEqual(update.applied.map((a) => a.lift).sort(), ["bench", "squat"]);
   assert.equal(update.maxes.ohp, 60, "слабый жим стоя максимум не понижает");
-  // 130 × 3 по Эпли = 143 → вниз до 2,5 кг = 142,5
-  assert.equal(update.maxes.squat, 142.5);
+  // 130 × 3 по Anchored Exponential = 140,2 → вниз до 2,5 кг = 140
+  assert.equal(update.maxes.squat, 140);
 });
 
 test("ЛАЙД · авто: законченный цикл не пересчитывается", () => {

@@ -25,8 +25,8 @@ function session(
   return w;
 }
 
-test("SmartCoach detects overload (high ACWR, >20 sets/muscle, failure overload) accurately", () => {
-  // Baseline: 1 light session per week in prior 3 weeks (6 sets/wk), then massive 30-set failure spike this week
+test("SmartCoach detects overload (>20 sets/muscle, failure overload, Dual-EWMA) accurately", () => {
+  // Baseline: 1 light session per week in prior 3 weeks (6 sets/wk), then massive 24-set failure spike this week
   const workouts: Workout[] = [
     session("w-old-1", "2026-11-01", "bench", Array.from({ length: 6 }, () => ({ weight: 80, reps: 8, rir: 2 }))),
     session("w-old-2", "2026-11-08", "bench", Array.from({ length: 6 }, () => ({ weight: 80, reps: 8, rir: 2 }))),
@@ -37,9 +37,7 @@ test("SmartCoach detects overload (high ACWR, >20 sets/muscle, failure overload)
 
   const report = SmartCoach.analyze(workouts, [], "2026-11-22", "UTC", new Date("2026-11-22T12:00:00Z"));
   assert.equal(report.status, "overloaded");
-  assert.ok(report.acwr !== null && report.acwr > 1.45);
   assert.ok(report.overloadedMuscles.some((m) => m.muscle === "chest" && m.sets === 24));
-  assert.ok(report.insights.some((i) => i.id === "acwr-overload"));
   assert.ok(report.insights.some((i) => i.id === "muscle-overload"));
   assert.ok(report.insights.some((i) => i.id === "coach-failure"));
   assert.equal(report.nextSession.recommendedRir, "RIR 3–4");
@@ -55,8 +53,7 @@ test("SmartCoach detects underload when weekly volume drops sharply below chroni
 
   const report = SmartCoach.analyze(workouts, [], "2026-11-22", "UTC", new Date("2026-11-22T12:00:00Z"));
   assert.equal(report.status, "underloaded");
-  assert.ok(report.acwr !== null && report.acwr < 0.7);
-  assert.ok(report.insights.some((i) => i.id === "acwr-underload"));
+  assert.ok(report.insights.some((i) => i.id === "volume-underload"));
 });
 
 test("SmartCoach detects rising strength trend and audits active David Laid DUP cycle", () => {
@@ -85,6 +82,6 @@ test("SmartCoach handles empty history cleanly without NaN or fake scores", () =
   const report = SmartCoach.analyze([], [], "2026-11-22", "UTC", new Date("2026-11-22T12:00:00Z"));
   assert.equal(report.status, "no_data");
   assert.equal(report.score, 0);
-  assert.equal(report.acwr, null);
+  assert.equal(report.v2.state, "NO_DATA");
   assert.equal(report.insights.length, 0);
 });

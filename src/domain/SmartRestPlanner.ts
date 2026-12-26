@@ -1,25 +1,7 @@
-import type { Exercise, SetEntry } from "../lib/types";
-import { DeloadEngine } from "./DeloadEngine";
+import type { Exercise, ExerciseTier, SetEntry } from "../lib/types";
+import { SessionTelemetry } from "./SessionTelemetry";
 
-export type RestTier = "heavy_axial" | "compound" | "machine_compound" | "isolation";
-
-const ISOLATION_FAMILIES = new Set([
-  "anti-extension",
-  "chest-fly",
-  "elbow-extension",
-  "elbow-flexion",
-  "face-pull",
-  "knee-extension",
-  "knee-flexion",
-  "leg-raise",
-  "plantarflexion",
-  "pullover",
-  "reverse-fly",
-  "rotation",
-  "shoulder-abduction",
-  "shrug",
-  "trunk-flexion",
-]);
+export type RestTier = ExerciseTier;
 
 export interface RestRecommendation {
   seconds: number;
@@ -27,9 +9,15 @@ export interface RestRecommendation {
   label: string;
 }
 
+const TIER_LABELS: Readonly<Record<RestTier, string>> = {
+  heavy_axial: "База",
+  compound: "Многосуставное",
+  machine_compound: "Подсобка",
+  isolation: "Изоляция",
+};
+
 /**
- * ООП-планировщик умного отдыха между подходами.
- * Подбирает длительность паузы по биомеханическому классу упражнения, диапазону повторений и фазе разгрузки.
+ * Планировщик умного отдыха между подходами (делегирует каноническую классификацию в `SessionTelemetry`).
  */
 export class SmartRestPlanner {
   private readonly fallbackSeconds: number;
@@ -42,17 +30,17 @@ export class SmartRestPlanner {
 
   /** Классифицирует упражнение по требуемому времени восстановления ЦНС и АТФ-КФ. */
   classify(exercise: Exercise | undefined): RestTier {
-    if (!exercise) return "compound";
-    if (ISOLATION_FAMILIES.has(exercise.familyId)) return "isolation";
-    const axial = DeloadEngine.axialLoadMultiplier(exercise);
-    if (axial >= 1.5) return "heavy_axial";
-    if (axial >= 1.0) return "compound";
-    if (axial >= 0.5) return "machine_compound";
-    return "isolation";
+    return SessionTelemetry.classifyTier(exercise);
   }
 
   /** Вычисляет рекомендуемый отдых в секундах для конкретного подхода. */
-  recommend(exercise: Exercise | undefined, set?: Pick<SetEntry, "reps" | "warmup">): RestRecommendation {
+  recommend(
+    exercise: Exercise | undefined,
+    set?: Pick<SetEntry, "reps" | "warmup" | "kind" | "laidV2">,
+  ): RestRecommendation {
+    if (set?.kind === "reactivation") {
+      return { seconds: 105, tier: "compound", label: "Реактивация · 1:45" };
+    }
     if (set?.warmup) {
       return { seconds: 60, tier: "isolation", label: "Разминка · 1:00" };
     }
@@ -65,35 +53,15 @@ export class SmartRestPlanner {
     }
 
     const tier = this.classify(exercise);
-    const reps = set?.reps ?? 8;
-    const isStrengthSet = reps >= 1 && reps <= 5;
-
-    let seconds: number;
-    let tierName: string;
-    switch (tier) {
-      case "heavy_axial":
-        seconds = this.inDeload ? 120 : isStrengthSet ? 210 : 180;
-        tierName = "База";
-        break;
-      case "compound":
-        seconds = this.inDeload ? 90 : isStrengthSet ? 150 : 120;
-        tierName = "Многосуставное";
-        break;
-      case "machine_compound":
-        seconds = this.inDeload ? 75 : 90;
-        tierName = "Подсобка";
-        break;
-      case "isolation":
-      default:
-        seconds = this.inDeload ? 60 : 75;
-        tierName = "Изоляция";
-        break;
-    }
+    const seconds = SessionTelemetry.plannedRestSeconds(exercise, set, {
+      fallbackSeconds: this.fallbackSeconds,
+      inDeload: this.inDeload,
+    });
 
     return {
       seconds,
       tier,
-      label: `${tierName} · ${SmartRestPlanner.formatShort(seconds)}`,
+      label: `${TIER_LABELS[tier]} · ${SmartRestPlanner.formatShort(seconds)}`,
     };
   }
 

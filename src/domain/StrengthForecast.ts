@@ -36,7 +36,7 @@ export interface StrengthTierInfo {
 export interface DotsSummary {
   dots: number | null;
   adjustedDots: number | null;
-  wilks: number | null;
+  allometricTotal: number | null;
   sex: BiologicalSex;
   bodyMassKg: number | null;
   longLeversBonusPct: number;
@@ -113,19 +113,6 @@ const DOTS_COEFFS: Record<
   female: [-0.0000010706, 0.0005158568, -0.1126655495, 13.6175032, -57.96288],
 };
 
-const WILKS_COEFFS: Record<
-  BiologicalSex,
-  readonly [number, number, number, number, number, number]
-> = {
-  male: [
-    -216.0475144, 16.2606339, -0.002388645, -0.00113732, 7.01863e-6, -1.291e-8,
-  ],
-  female: [
-    594.31747775582, -27.23842536447, 0.82112226871, -0.00930733913,
-    4.731582e-5, -9.054e-8,
-  ],
-};
-
 const TIERS: ReadonlyArray<{
   id: StrengthTierId;
   label: string;
@@ -195,32 +182,6 @@ export class StrengthForecast {
     const bw = Math.max(40, Math.min(sex === "female" ? 150 : 210, bodyMassKg));
     const [a, b, c, d, e] = DOTS_COEFFS[sex];
     const denom = a * bw ** 4 + b * bw ** 3 + c * bw ** 2 + d * bw + e;
-    if (!Number.isFinite(denom) || denom <= 0) return null;
-    return round1(totalKg * (500 / denom));
-  }
-
-  /** Классический индекс Wilks для справки рядом с DOTS. */
-  static computeWilks(
-    totalKg: number,
-    bodyMassKg: number | null,
-    sex: BiologicalSex = "male",
-  ): number | null {
-    if (
-      !Number.isFinite(totalKg) ||
-      totalKg <= 0 ||
-      !bodyMassKg ||
-      !Number.isFinite(bodyMassKg) ||
-      bodyMassKg <= 0
-    ) {
-      return null;
-    }
-    const bw =
-      sex === "female"
-        ? Math.max(26.51, Math.min(154.53, bodyMassKg))
-        : Math.max(40, Math.min(201.9, bodyMassKg));
-    const [a, b, c, d, e, f] = WILKS_COEFFS[sex];
-    const denom =
-      a + b * bw + c * bw ** 2 + d * bw ** 3 + e * bw ** 4 + f * bw ** 5;
     if (!Number.isFinite(denom) || denom <= 0) return null;
     return round1(totalKg * (500 / denom));
   }
@@ -462,7 +423,8 @@ export class StrengthForecast {
     const longLeversBonusPct = this.longLevers ? 4 : 0;
     const adjustedDots =
       rawDots !== null && this.longLevers ? round1(rawDots * 1.04) : rawDots;
-    const wilks = StrengthForecast.computeWilks(sbd, this.bodyMassKg, this.sex);
+    const allometricTotal =
+      sbd > 0 ? OneRepMaxFormulas.allometricStrength(sbd, this.bodyMassKg) : null;
     const tier = StrengthForecast.classifyTier(rawDots);
 
     const perLiftPoints: Record<BigLiftId, Map<string, number>> = {
@@ -511,7 +473,7 @@ export class StrengthForecast {
       dots: {
         dots: rawDots,
         adjustedDots,
-        wilks,
+        allometricTotal,
         sex: this.sex,
         bodyMassKg: this.bodyMassKg,
         longLeversBonusPct,

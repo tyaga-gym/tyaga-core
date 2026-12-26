@@ -84,7 +84,7 @@ export class TrainingVolume {
       set.reps > 12
     )
       return null;
-    return OneRepMaxFormulas.epley(set.weight, set.reps);
+    return OneRepMaxFormulas.anchoredE1rm(set.weight, set.reps);
   }
   /**
    * Эффективный коэффициент передачи тренажёра из его калибровки (`pulleyRatio * stackRatio`).

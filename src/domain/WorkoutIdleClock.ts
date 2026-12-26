@@ -43,7 +43,14 @@ export class WorkoutIdleClock {
   static resolve(d: Draft, minutes: number, resume: boolean, now: number): Draft {
     if (!d.idleReview || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440) return d;
     const elapsedMs = minutes * this.minute;
-    return { ...d, idleReview: false, restored: false, activity: { at: now, elapsedMs },
-      clock: { elapsedMs, runningSince: resume ? now : null } };
+    return {
+      ...d,
+      idleReview: false,
+      restored: false,
+      manualDuration: !resume,
+      workout: !resume ? { ...d.workout, duration: minutes } : d.workout,
+      activity: { at: now, elapsedMs },
+      clock: { elapsedMs, runningSince: resume ? now : null },
+    };
   }
 }

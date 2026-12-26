@@ -3,16 +3,17 @@ import assert from "node:assert/strict";
 import { DeloadEngine } from "../src/domain/DeloadEngine";
 import type { Workout } from "../src/lib/model";
 
-test("DeloadEngine assesses fatigue from workout volume", () => {
-  // Empty workouts = fresh status
-  const assessmentEmpty = DeloadEngine.assessFatigue([]);
-  assert.equal(assessmentEmpty.status, "fresh");
-  assert.ok(assessmentEmpty.fatigueScore < 30);
+test("DeloadEngine evaluateV2 assesses Dual-EWMA utilization from workout volume", () => {
+  const assessmentEmpty = DeloadEngine.evaluateV2([]);
+  assert.equal(assessmentEmpty.status, "optimal");
+  assert.equal(assessmentEmpty.axialUtilization, 0);
+  assert.equal(assessmentEmpty.localUtilization, 0);
 
-  // High volume workouts
+  // High volume workouts (deterministic UTC calendar dates)
+  const now = new Date("2026-11-12T12:00:00Z");
   const fakeWorkouts: Workout[] = Array.from({ length: 16 }).map((_, i) => ({
     id: `w-${i}`,
-    date: new Date(Date.now() - i * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+    date: new Date(now.getTime() - i * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
     name: "Силовая тренировка",
     duration: 60,
     notes: "",
@@ -31,10 +32,14 @@ test("DeloadEngine assesses fatigue from workout volume", () => {
     ],
   }));
 
-  const assessmentHigh = DeloadEngine.assessFatigue(fakeWorkouts);
-  assert.ok(assessmentHigh.fatigueScore >= 50);
-  assert.ok(["fatigued", "overreaching"].includes(assessmentHigh.status));
-  assert.equal(assessmentHigh.recommendedMode, "volume");
+  const assessmentHigh = DeloadEngine.evaluateV2(fakeWorkouts, {
+    now,
+    today: "2026-11-12",
+    timeZone: "UTC",
+  });
+  assert.ok(assessmentHigh.localUtilization > 0.15 && assessmentHigh.ewmaLocal > 4);
+  assert.equal(assessmentHigh.workingSets35d, 64);
+  assert.equal(assessmentHigh.failureSets35d, 64);
 });
 
 test("DeloadEngine transforms workout according to volume deload mode", () => {
@@ -74,7 +79,7 @@ test("DeloadEngine transforms workout according to volume deload mode", () => {
   assert.equal(workingSets[0].rir, 3);
 });
 
-test("fatigue ignores planned, warmup-only, future and out-of-window work", () => {
+test("evaluateV2 ignores planned, warmup-only, future and out-of-window work", () => {
   const now = new Date("2026-11-12T12:00:00Z");
   const w = (date: string, done = true, warmup = false): Workout => ({
     id: date, name: "Жим", date, duration: 30, notes: "",
@@ -82,24 +87,24 @@ test("fatigue ignores planned, warmup-only, future and out-of-window work", () =
       id: "s", weight: 60, reps: 10, rir: 0, done, warmup,
     }] }],
   });
-  const assessment = DeloadEngine.assessFatigue([
-    w("2026-10-13"), w("2026-10-14"), w("2026-11-12"), w("2026-11-13"),
+  const assessment = DeloadEngine.evaluateV2([
+    w("2026-10-01"), w("2026-10-14"), w("2026-11-12"), w("2026-11-13"),
     w("2026-11-10", false), w("2026-11-11", true, true),
-  ], now, "UTC");
-  assert.equal(assessment.recentWorkoutsCount, 2);
-  assert.equal(assessment.recentSetsCount, 2);
-  assert.equal(assessment.recentFailureSetsCount, 2);
-  assert.equal(DeloadEngine.assessFatigue([], now, "UTC").fatigueScore, 0);
+  ], { now, today: "2026-11-12", timeZone: "UTC" });
+  assert.equal(assessment.workouts35d, 2);
+  assert.equal(assessment.workingSets35d, 2);
+  assert.equal(assessment.failureSets35d, 2);
+  assert.equal(DeloadEngine.evaluateV2([], { now, today: "2026-11-12", timeZone: "UTC" }).axialUtilization, 0);
 });
 
-test("fatigue calendar window respects the account timezone", () => {
+test("evaluateV2 calendar window respects the account timezone", () => {
   const w: Workout = {
     id: "w", date: "2026-11-13", name: "Жим", duration: 30, notes: "",
     exercises: [{ exerciseId: "bench", sets: [{ id: "s", weight: 60, reps: 10, rir: 2, done: true, warmup: false }] }],
   };
   const now = new Date("2026-11-12T23:30:00Z");
-  assert.equal(DeloadEngine.assessFatigue([w], now, "UTC").recentSetsCount, 0);
-  assert.equal(DeloadEngine.assessFatigue([w], now, "Europe/Moscow").recentSetsCount, 1);
+  assert.equal(DeloadEngine.evaluateV2([w], { now, timeZone: "UTC" }).workingSets35d, 0);
+  assert.equal(DeloadEngine.evaluateV2([w], { now, timeZone: "Europe/Moscow" }).workingSets35d, 1);
 });
 
 test("deload never adds external weight to bodyweight or unknown historical exercises", async () => {

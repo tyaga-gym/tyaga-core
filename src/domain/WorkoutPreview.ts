@@ -4,6 +4,8 @@ import type { Workout } from "../lib/types";
 import { BiomechanicsProfileStore } from "./BiomechanicsProfile";
 import { DeloadEngine } from "./DeloadEngine";
 import { MuscleReadiness, type MuscleReadinessGroupV2Id } from "./MuscleReadiness";
+import { COARSE_TO_READINESS_V2, READINESS_V2_TO_COARSE } from "./MuscleTaxonomy";
+import { SessionTelemetry } from "./SessionTelemetry";
 import { VolumeLandmarksCalculator, type VolumePhase } from "./VolumeLandmarks";
 
 export interface PreviewMuscleImpact {
@@ -51,34 +53,6 @@ export interface WorkoutPreviewAnalysis {
   avgTargetReadinessPct: number;
   hasTargetReadinessData: boolean;
 }
-
-const MUSCLE_TO_V2_GROUPS: Record<Muscle, MuscleReadinessGroupV2Id[]> = {
-  chest: ["chest"],
-  back: ["lats_upper_back", "erectors"],
-  shoulders: ["front_delts", "side_rear_delts"],
-  biceps: ["biceps"],
-  triceps: ["triceps"],
-  quads: ["quads"],
-  hamstrings: ["hamstrings"],
-  glutes: ["glutes"],
-  calves: ["calves"],
-  core: ["abs"],
-};
-
-const V2_GROUP_TO_MUSCLE: Record<MuscleReadinessGroupV2Id, Muscle> = {
-  chest: "chest",
-  lats_upper_back: "back",
-  erectors: "back",
-  front_delts: "shoulders",
-  side_rear_delts: "shoulders",
-  biceps: "biceps",
-  triceps: "triceps",
-  quads: "quads",
-  hamstrings: "hamstrings",
-  glutes: "glutes",
-  calves: "calves",
-  abs: "core",
-};
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -153,7 +127,7 @@ export class WorkoutPreview {
       if (def) {
         if (count > 0) {
           for (const [v2Id, roleWeight] of MuscleReadiness.muscleRolesV2(def)) {
-            const coarse = V2_GROUP_TO_MUSCLE[v2Id];
+            const coarse = READINESS_V2_TO_COARSE[v2Id];
             if (!targetedAnyV2.has(coarse)) targetedAnyV2.set(coarse, new Set());
             targetedAnyV2.get(coarse)!.add(v2Id);
             if (roleWeight >= 1.0) {
@@ -259,7 +233,7 @@ export class WorkoutPreview {
           ? [...primarySubgroups]
           : anySubgroups?.size
             ? [...anySubgroups]
-            : MUSCLE_TO_V2_GROUPS[m];
+            : COARSE_TO_READINESS_V2[m];
       const v2Items = v2Ids
         .map((id) => readinessByV2.get(id))
         .filter((item): item is NonNullable<typeof item> => Boolean(item));
@@ -311,13 +285,16 @@ export class WorkoutPreview {
       .filter((m) => m.readinessPct < 75)
       .sort((a, b) => a.readinessPct - b.readinessPct)[0];
 
-    const estMinutes = workingSets > 0 ? Math.max(20, Math.round(workingSets * 2.8)) : 0;
-    // Примерная оценка энергозатрат: ~5–6.5 ккал/мин с поправкой на долю базовых и вес тела
+    const timingProfile = SessionTelemetry.computeUserTimingProfile(pastOnly);
     const compoundRatio = workingSets > 0 ? compoundSets / workingSets : 0.5;
-    const estKcal =
-      estMinutes > 0
-        ? Math.round((estMinutes * (4.6 + compoundRatio * 1.9) * (bodyMassKg / 75)) / 10) * 10
+    const estMinutes =
+      workingSets > 0
+        ? SessionTelemetry.estimateWorkoutDuration(simulatedWorkout.exercises, timingProfile, {
+            fallbackRestSec: planned.restSeconds,
+          }).expectedMin
         : 0;
+    const estKcal =
+      workingSets > 0 ? SessionTelemetry.estimateSessionNetEeeKcal(simulatedWorkout, bodyMassKg) : 0;
 
     return {
       workingSets,

@@ -57,7 +57,64 @@ export type Exercise = LegacyExercise & {
     record: import("../domain/WgerExercise").WgerRecord;
   };
 };
-export type SetKind = "normal" | "warmup" | "dropset" | "myorep";
+export type SetKind = "normal" | "warmup" | "dropset" | "myorep" | "reactivation";
+
+export type ExerciseTier = "heavy_axial" | "compound" | "machine_compound" | "isolation";
+export type RestClass =
+  | "first_set"
+  | "short"
+  | "normal"
+  | "extended"
+  | "super_long"
+  | "cold_gap"
+  | "unknown";
+export type RestReliability =
+  | "exact_active"
+  | "passive_reliable"
+  | "passive_approx"
+  | "invalid_batch";
+
+export interface SetTiming {
+  startedAtMs: number | null;
+  completedAtMs: number;
+  estimatedWorkSec: number;
+  plannedRestSec: number;
+  localRestSec: number | null;
+  systemicRestSec: number | null;
+  effectiveRestSec: number | null;
+  overtimeSec: number;
+  restRatio: number | null;
+  restClass: RestClass;
+  reliability: RestReliability;
+  restConfidence: number;
+  idleGapTrimmedSec: number;
+  userOverrodeIdleAsRest: boolean;
+}
+
+export interface IdleSegment {
+  afterSetId: string;
+  beforeSetId?: string;
+  totalGapSec: number;
+  classifiedIdleSec: number;
+  overriddenByUser: boolean;
+}
+
+export interface SessionTimingSummary {
+  sessionStartedAtMs: number;
+  effectiveFinishAtMs: number;
+  wallClockSec: number;
+  workSec: number;
+  restSec: number;
+  idlePauseSec: number;
+  tailIdleSec: number;
+  activeWorkoutSec: number;
+  effectiveSetsPerActiveHour: number;
+  medianRestAdherenceRatio: number | null;
+  shortRestSharePct: number;
+  focusRatio: number;
+  estimatedNetEeeKcal: number;
+  idleSegments: IdleSegment[];
+}
 
 export type V2RestClass = "short" | "normal" | "long";
 export type V2Rest =
@@ -103,6 +160,7 @@ export type SetEntry = {
   performedSides?: "both" | "left" | "right";
   execution?: ExecutionProfile;
   laidV2?: V2SetLog;
+  timing?: SetTiming;
   droppedBy?: "stop_set";
 };
 export type WorkoutExercise = {
@@ -142,6 +200,7 @@ export type Workout = {
   /** Original date of a scheduled occurrence; date is when it was actually performed. */
   programDate?: string;
   restSeconds?: number;
+  sessionTiming?: SessionTimingSummary;
   wearable?: WearableSummary;
 };
 export type WearableSummary = {

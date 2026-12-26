@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { HistoryInsights } from "../src/domain/HistoryInsights";
 import { HistoryFilter } from "../src/domain/HistoryFilter";
+import { OneRepMaxFormulas } from "../src/domain/OneRepMaxFormulas";
 import { entryName, makeWorkout } from "../src/lib/model";
 import type { Workout } from "../src/lib/types";
 
@@ -35,7 +36,7 @@ test("HistoryInsights: лучший подход — рабочий, разми�
   const w = done("Жим", "2026-10-01", [["bench", 100, 5]]);
   const best = HistoryInsights.bestSet(w.exercises[0]);
   assert.equal(best?.setId, "s-2026-10-01-0");
-  assert.ok(Math.abs((best?.e1rm ?? 0) - 100 * (1 + 5 / 30)) < 1e-9);
+  assert.ok(Math.abs((best?.e1rm ?? 0) - OneRepMaxFormulas.anchoredE1rm(100, 5)) < 1e-9);
 });
 
 test("HistoryInsights: сравнение с прошлой тренировкой того же типа и по упражнениям", () => {
@@ -48,7 +49,7 @@ test("HistoryInsights: сравнение с прошлой тренировко
   assert.equal(HistoryInsights.previous(legsOld, all), null);
   const [squat] = HistoryInsights.exercises(legs, all);
   assert.equal(squat.previousDate, "2026-10-05");
-  assert.ok(Math.abs((squat.previousBest ?? 0) - 90 * (1 + 5 / 30)) < 1e-9);
+  assert.ok(Math.abs((squat.previousBest ?? 0) - OneRepMaxFormulas.anchoredE1rm(90, 5)) < 1e-9);
   assert.equal(squat.record, true);
   const [first] = HistoryInsights.exercises(legsOld, all);
   assert.equal(first.previousBest, null);

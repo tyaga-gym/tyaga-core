@@ -422,7 +422,7 @@ export class ProgressionEngine {
     );
   }
 
-  /** Сценарий D: Детектор и детерминированный протокол выхода из плато. */
+  /** Сценарий D: Детектор и детерминированный протокол выхода из плато (с защитой на дефиците энергии). */
   static detectPlateau(params: {
     sessions: PlateauSessionPoint[];
     isCoreOrDupFixed: boolean;
@@ -431,7 +431,12 @@ export class ProgressionEngine {
     loadMode: E1RMLoadMode;
     implementCount?: number;
     currentBodyweightKg?: number;
+    exerciseId?: string;
+    familyId?: string;
     globalDeloadRecommended: boolean;
+    energyPhase?: "deficit" | "maintenance" | "surplus" | "unknown";
+    suppressFalseCutPlateau?: boolean;
+    allometricGrowthPct?: number | null;
     inventory?: ProgressionInventory;
   }): PlateauDecision {
     if (params.globalDeloadRecommended) {
@@ -440,6 +445,21 @@ export class ProgressionEngine {
         growthPct: 0,
         protocol: "none",
         reason: "Глобальная разгрузка приоритетнее разбора плато.",
+      };
+    }
+
+    if (
+      params.suppressFalseCutPlateau ||
+      (params.energyPhase === "deficit" &&
+        params.allometricGrowthPct !== undefined &&
+        params.allometricGrowthPct !== null &&
+        params.allometricGrowthPct >= 0)
+    ) {
+      return {
+        isPlateau: false,
+        growthPct: params.allometricGrowthPct ?? 0,
+        protocol: "none",
+        reason: "На дефиците удержание весов при снижении массы тела — рост относительной силы, а не плато.",
       };
     }
 
@@ -486,22 +506,24 @@ export class ProgressionEngine {
       };
     }
 
-    // 2. Смена диапазона повторений с пересчётом веса через e1RM
+    // 2. Смена диапазона повторений с пересчётом веса через канонический Anchored Exponential 1ПМ
     const [, curMax] = params.currentRepRange;
     const nextRange: [number, number] = curMax <= 8 ? [10, 12] : [6, 8];
     const targetMidReps = Math.round((nextRange[0] + nextRange[1]) / 2);
-    const totalTargetLoad = recentAvg / (1 + 0.0333 * (targetMidReps + 2));
+    const totalTargetLoad =
+      recentAvg * (OneRepMaxFormulas.anchoredRetention(targetMidReps + 2) / 100);
     const bw =
       typeof params.currentBodyweightKg === "number" && Number.isFinite(params.currentBodyweightKg) && params.currentBodyweightKg > 0
         ? params.currentBodyweightKg
         : 75;
+    const kBm = OneRepMaxFormulas.bodyweightLoadFactor(params.exerciseId, params.familyId);
     const rawTarget =
       params.loadMode === "per_implement"
         ? totalTargetLoad / Math.max(1, params.implementCount ?? 2)
         : params.loadMode === "added_bodyweight"
-          ? Math.max(0, totalTargetLoad - bw)
+          ? Math.max(0, totalTargetLoad - kBm * bw)
           : params.loadMode === "assisted_bodyweight"
-            ? Math.max(0, bw - totalTargetLoad)
+            ? Math.max(0, kBm * bw - totalTargetLoad)
             : totalTargetLoad;
     const targetStartWeight = roundToEquipment(
       rawTarget,

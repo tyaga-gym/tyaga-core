@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { makeWorkout } from "../src/lib/model";
 import { AnalyticsFacts } from "../src/domain/AnalyticsFacts";
 import { TrainingVolume } from "../src/domain/TrainingVolume";
+import { OneRepMaxFormulas } from "../src/domain/OneRepMaxFormulas";
 import { MachineRegistry } from "../src/domain/MachineRegistry";
 import { JournalBackup } from "../src/domain/JournalBackup";
 import { calendarWeek, trailingWindow } from "../src/lib/calendar";
@@ -23,7 +24,7 @@ test("BL-MATH completed 3x60x10=1800; warmup/incomplete/future/duplicate exclude
   assert.equal(new AnalyticsFacts([w, future], options).sets().length, 3);
   assert.equal(TrainingVolume.summarize([w, future], "working", options).total, 1800);
   assert.equal(TrainingVolume.summarize([w], "warmup", options).total, 300);
-  assert.equal(TrainingVolume.e1rm(w.exercises[0].sets[0], w.exercises[0]), 80);
+  assert.equal(TrainingVolume.e1rm(w.exercises[0].sets[0], w.exercises[0]), OneRepMaxFormulas.anchoredE1rm(60, 10));
   assert.equal(TrainingVolume.e1rm(w.exercises[0].sets[3], w.exercises[0]), null);
 });
 test("BL-MACHINE 3x50x10=1500 machine markings; zero free-weight tonne contribution", () => {

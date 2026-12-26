@@ -312,7 +312,7 @@ export class JournalBackup {
       format: "tyaga-backup",
       version: 5,
       analysisVersion: 2,
-      e1rmFormulaVersion: "epley-1",
+      e1rmFormulaVersion: "anchored-exp-1",
       exportedAt: new Date().toISOString(),
       workouts,
       settings,

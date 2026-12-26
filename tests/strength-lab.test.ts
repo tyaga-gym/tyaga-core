@@ -33,16 +33,13 @@ function makeSession(
   return w;
 }
 
-test("StrengthForecast computes official DOTS, Wilks, tiers, and long-lever adjustment", () => {
-  // Reference check: 500 kg total @ 83 kg male ≈ 334.7 DOTS
+test("StrengthForecast computes official DOTS, tiers, and long-lever adjustment", () => {
+  // Reference check: 500 kg total @ 83 kg male ≈ 337.5 DOTS
   const dotsMale = StrengthForecast.computeDots(500, 83, "male");
-  assert.ok(dotsMale !== null && dotsMale > 330 && dotsMale < 340, `Expected ~335 DOTS, got ${dotsMale}`);
+  assert.ok(dotsMale !== null && dotsMale > 330 && dotsMale < 340, `Expected ~337.5 DOTS, got ${dotsMale}`);
 
   const dotsFemale = StrengthForecast.computeDots(350, 63, "female");
-  assert.ok(dotsFemale !== null && dotsFemale > 365 && dotsFemale < 385, `Expected ~375 DOTS, got ${dotsFemale}`);
-
-  const wilksMale = StrengthForecast.computeWilks(500, 83, "male");
-  assert.ok(wilksMale !== null && wilksMale > 325 && wilksMale < 345, `Expected ~334 Wilks, got ${wilksMale}`);
+  assert.ok(dotsFemale !== null && dotsFemale > 365 && dotsFemale < 385, `Expected ~376 DOTS, got ${dotsFemale}`);
 
   const tier = StrengthForecast.classifyTier(335);
   assert.equal(tier?.id, "intermediate");
@@ -177,13 +174,11 @@ test("WeakLinkAnalyzer handles empty history gracefully", () => {
   assert.equal(report.axes.every((a) => a.status === "missing"), true);
 });
 
-test("DOTS and Wilks use the correct sex-specific bounds and require three distinct main lifts", () => {
+test("DOTS uses the correct sex-specific bounds and requires three distinct main lifts", () => {
   const S = StrengthForecast;
   assert.equal(S.computeDots(500, 83), 337.5);
   assert.equal(S.computeDots(350, 63, "female"), 376.4);
   assert.equal(S.computeDots(350, 200, "female"), 269.8);
-  assert.equal(S.computeWilks(350, 200, "female"), 268.9);
-  assert.equal(S.computeWilks(500, 222), 265.8);
   const history = [makeSession("s1", "2026-10-10", [
     {exerciseId:"front-squat",weight:120,reps:2}, {exerciseId:"close-grip-bench",weight:100,reps:1},
     {exerciseId:"deadlift-bar",weight:180,reps:1}, {exerciseId:"ohp-bar",weight:60,reps:1},
@@ -193,7 +188,7 @@ test("DOTS and Wilks use the correct sex-specific bounds and require three disti
   const report = new S(history, {today:"2026-10-10",timeZone:"UTC",now:new Date("2026-10-12T12:00Z"),bodyMassKg:80}).build();
   assert.equal(report.total.countedLifts,1);
   assert.equal(report.dots.dots,null);
-  assert.equal(report.dots.wilks,null);
+  assert.equal(report.dots.allometricTotal,null);
   assert.equal(report.dots.tier,null);
   assert.equal(report.lifts.squat.currentE1rm,null);
   assert.equal(report.lifts.bench.currentE1rm,null);

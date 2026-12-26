@@ -42,11 +42,15 @@ test("idle clock: correction, explicit pause, resume and invalid input", () => {
   for (const bad of [0, -1, 23.5, 1441, NaN]) assert.equal(WorkoutIdleClock.resolve(d, bad, true, at(91)), d);
   const paused = WorkoutIdleClock.resolve(d, 40, false, at(91));
   assert.equal(elapsedMs(paused, at(800)), 40 * M);
+  assert.equal(paused.manualDuration, true);
+  assert.equal(paused.workout.duration, 40);
   const again = parseDraft(JSON.stringify(paused), "restore", at(800))!;
   assert.equal(again.idleReview, false);
   assert.equal(again.restored, false);
+  assert.equal(again.manualDuration, true);
   const running = WorkoutIdleClock.resolve(d, 40, true, at(91));
   assert.equal(elapsedMs(running, at(94)), 43 * M);
+  assert.equal(running.manualDuration, false);
   assert.equal(checkpointDraft(running, at(121)).clock.elapsedMs, 40 * M);
 });
 

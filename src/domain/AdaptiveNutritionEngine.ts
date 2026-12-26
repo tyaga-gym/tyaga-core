@@ -141,6 +141,8 @@ export interface WeeklyCheckInOptions {
   readonly weeksInPhase?: number;
   readonly e1rmDropPct?: number;
   readonly ewmaFatigueHigh?: boolean;
+  /** Динамический суточный чистый EEE (ккал/сут) из журнала тренировок (Lytle/ACSM, вместо статики 5.25). */
+  readonly dynamicDailyEeeKcal?: number;
 }
 
 export interface WeeklyCheckInResult {
@@ -539,6 +541,7 @@ export class AdaptiveTdeeEstimator {
     asOfDate?: string | null,
     creatineStartDate?: string | null,
     creatineStopDate?: string | null,
+    options?: { edemaMaskDates?: ReadonlySet<string> },
   ): TdeeEstimateReport {
     const prior = this.estimatePriorTdee(profile);
     const scopedWeighIns = asOfDate ? weighIns.filter((w) => w.date <= asOfDate) : weighIns;
@@ -784,8 +787,11 @@ export class AdaptiveTdeeEstimator {
       const pPred = P + Q;
       const weighinFactor = Math.min(1, weighins14 / 10);
       const missingPenalty = valid14Count < 12 ? 1 + 0.2 * (14 - valid14Count) : 1;
+      const inCreatineWindow = trendByDate.get(calDays[i])?.inCreatineWindow === true;
+      const inEdemaWindow = options?.edemaMaskDates?.has(calDays[i]) === true;
+      const waterMaskMultiplier = (inCreatineWindow ? 4.0 : 1.0) * (inEdemaWindow ? 2.5 : 1.0);
       const R =
-        (OVERLAP_NOISE_FACTOR * missingPenalty * SIGMA_MEAS ** 2) /
+        (OVERLAP_NOISE_FACTOR * missingPenalty * waterMaskMultiplier * SIGMA_MEAS ** 2) /
         Math.max(0.35, adherence14 * weighinFactor);
       const K = clamp(pPred / (pPred + R), 0.06, 0.30);
 
@@ -881,9 +887,14 @@ export class NutritionPhaseController {
     }
     const goalDelta = clamp(rawGoalDelta, cfg.deltaBounds[0], cfg.deltaBounds[1]);
 
-    // IOC 2023 RED-S Safety Floor: differentiated by sex & phase, using net exercise cost scaled by FFM
+    // IOC 2023 RED-S Safety Floor: differentiated by sex & phase, using dynamic journal EEE when available
     const sessionsWk = profile.weeklyTrainingSessions ?? 5.25;
-    const netDailyEeeKcal = roundDecimals((3.2 * ffmKg * sessionsWk) / 7, 1);
+    const netDailyEeeKcal =
+      options.dynamicDailyEeeKcal !== undefined &&
+      Number.isFinite(options.dynamicDailyEeeKcal) &&
+      options.dynamicDailyEeeKcal >= 0
+        ? roundDecimals(options.dynamicDailyEeeKcal, 1)
+        : roundDecimals((3.2 * ffmKg * sessionsWk) / 7, 1);
     const eaFactor =
       profile.sex === "female"
         ? goalMode === "mini_cut" && weeksInPhase <= 4
@@ -916,8 +927,8 @@ export class NutritionPhaseController {
         dietBreakRecommended = true;
         dietBreakReason = "metabolic_adaptation_gt_12pct";
       } else if (
-        weeksInPhase >= 10 &&
-        (tdeeDriftPct <= -0.08 || e1rmDropPct >= 0.05 || ewmaFatigueHigh)
+        (weeksInPhase >= 6 && (e1rmDropPct >= 0.035 || ewmaFatigueHigh)) ||
+        (weeksInPhase >= 10 && tdeeDriftPct <= -0.08)
       ) {
         dietBreakRecommended = true;
         dietBreakReason = "prolonged_cut_fatigue_or_strength_drop";
@@ -1288,6 +1299,7 @@ export class AdaptiveNutritionEngine {
     asOfDate?: string | null;
     creatineStartDate?: string | null;
     creatineStopDate?: string | null;
+    edemaMaskDates?: ReadonlySet<string>;
     previousStatus?: EnergyStatus;
     checkInOptions?: WeeklyCheckInOptions;
     enableCarbCycling?: boolean;
@@ -1305,6 +1317,7 @@ export class AdaptiveNutritionEngine {
       params.asOfDate,
       params.creatineStartDate,
       params.creatineStopDate,
+      params.edemaMaskDates ? { edemaMaskDates: params.edemaMaskDates } : undefined,
     );
     const checkIn = this.phaseController.computeWeeklyCheckIn(
       tdee,

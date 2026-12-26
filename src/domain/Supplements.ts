@@ -1,4 +1,4 @@
-import { addCalendarDays, localDate } from "../lib/calendar";
+import { addCalendarDays, daysBetween, localDate } from "../lib/calendar";
 import { calendarWeekday } from "./TrainingProgram";
 
 export type SupplementCategory = "base" | "protein" | "vitamins" | "performance";
@@ -66,6 +66,14 @@ export interface UserSupplement {
   note?: string;
   accent: string;
   createdAt: string;
+}
+
+export interface CreatineWindowDetection {
+  active: boolean;
+  mode: "none" | "loading" | "slow_ramp" | "washout";
+  startDate: string | null;
+  stopDate: string | null;
+  maskDays: number;
 }
 
 export interface SupplementsState {
@@ -684,6 +692,87 @@ export class SupplementsStore {
 
   static todayDate(timeZone?: string, now = new Date()): string {
     return localDate(now, timeZone);
+  }
+
+  /**
+   * Автоматически определяет окно водной задержки / вымывания креатина по журналу добавок (Блок 2.4).
+   * - Загрузка (>=15 г/сут): 14 дней.
+   * - Плавный старт (3–5 г/сут): 28 дней.
+   * - Отмена (нет приёма >=5 дней после >=7 дней приёма): 30 дней вымывания от последнего приёма.
+   */
+  static detectCreatineWindow(state: SupplementsState, today: string): CreatineWindowDetection {
+    const empty: CreatineWindowDetection = {
+      active: false,
+      mode: "none",
+      startDate: null,
+      stopDate: null,
+      maskDays: 0,
+    };
+    const creatineSup = state.stack.find(
+      (s) => s.catalogId === "creatine" || /креатин|creatine/i.test(s.name),
+    );
+    if (!creatineSup) return empty;
+
+    const takenDates = Object.entries(state.logs)
+      .filter(([date, ids]) => date <= today && ids.includes(creatineSup.id))
+      .map(([date]) => date)
+      .sort();
+
+    // Если в стеке есть креатин, но логов ещё мало — ориентируемся на дату добавления в стек
+    const fallbackCreated =
+      typeof creatineSup.createdAt === "string" && /^\d{4}-\d{2}-\d{2}/.test(creatineSup.createdAt)
+        ? creatineSup.createdAt.slice(0, 10)
+        : null;
+    if (!takenDates.length) {
+      if (!fallbackCreated || fallbackCreated > today) return empty;
+      const isLoading = (creatineSup.doseAmount ?? 5) >= 15 && (creatineSup.doseUnit ?? "г") === "г";
+      const maskDays = isLoading ? 14 : 28;
+      const age = daysBetween(fallbackCreated, today);
+      return {
+        active: age >= 0 && age <= maskDays,
+        mode: age >= 0 && age <= maskDays ? (isLoading ? "loading" : "slow_ramp") : "none",
+        startDate: fallbackCreated,
+        stopDate: null,
+        maskDays,
+      };
+    }
+
+    // Ищем начало последнего непрерывного курса (разрыв > 14 дней начинает новый курс)
+    let cycleStart = takenDates[0];
+    let cycleCount = 1;
+    for (let i = 1; i < takenDates.length; i++) {
+      if (daysBetween(takenDates[i - 1], takenDates[i]) > 14) {
+        cycleStart = takenDates[i];
+        cycleCount = 1;
+      } else {
+        cycleCount++;
+      }
+    }
+    const lastTaken = takenDates[takenDates.length - 1];
+    const daysSinceLast = daysBetween(lastTaken, today);
+
+    if (cycleCount >= 7 && daysSinceLast >= 5) {
+      const washoutActive = daysSinceLast <= 30;
+      return {
+        active: washoutActive,
+        mode: washoutActive ? "washout" : "none",
+        startDate: cycleStart,
+        stopDate: lastTaken,
+        maskDays: 30,
+      };
+    }
+
+    const isLoading = (creatineSup.doseAmount ?? 5) >= 15 && (creatineSup.doseUnit ?? "г") === "г";
+    const maskDays = isLoading ? 14 : 28;
+    const daysSinceStart = daysBetween(cycleStart, today);
+    const active = daysSinceStart >= 0 && daysSinceStart <= maskDays;
+    return {
+      active,
+      mode: active ? (isLoading ? "loading" : "slow_ramp") : "none",
+      startDate: cycleStart,
+      stopDate: null,
+      maskDays,
+    };
   }
 
   /**

@@ -288,41 +288,7 @@ test("Audit A1/A2/A4/A6/A7: stale weigh-ins do not crash TDEE, Kalman recovers f
   assert.equal(s1.logs[0].dayClosed, undefined);
 });
 
-test("BodyweightTracker.getNeatVerdict normalizes elapsed days, treats neutral goal neutrally, and SmartCoach reads BodyweightJournal cache", () => {
-  const mem = new Map<string, string>();
-  const adapter = {
-    getItem: (k: string) => mem.get(k) ?? null,
-    setItem: (k: string, v: string) => { mem.set(k, v); },
-  };
-  const tracker = new BodyweightTracker("u-rate", "UTC", adapter);
-  tracker.setGoal(90);
-  // Two entries on days -7,-6 (prev7) and two entries on days -5,-4 (recent7): only 2 days apart!
-  tracker.addEntry(80.0, "2026-11-10");
-  tracker.addEntry(80.0, "2026-11-11");
-  tracker.addEntry(80.4, "2026-11-12");
-  tracker.addEntry(80.4, "2026-11-13");
-  const shortSpan = tracker.getNeatVerdict("2026-11-17");
-  assert.equal(shortSpan.status, "insufficient", "Weigh-ins spanning <7 days must not claim a 14d rate");
-
-  // Neutral goal (no targetWeightKg set) at steady weight must NOT force lean-bulk "+150-250 kcal" NEAT plateau advice
-  const memNeutral = new Map<string, string>();
-  const neutralTracker = new BodyweightTracker("u-neutral", "UTC", {
-    getItem: (k) => memNeutral.get(k) ?? null,
-    setItem: (k, v) => { memNeutral.set(k, v); },
-  });
-  neutralTracker.addEntry(80.0, "2026-11-01");
-  neutralTracker.addEntry(80.0, "2026-11-03");
-  neutralTracker.addEntry(80.0, "2026-11-10");
-  neutralTracker.addEntry(80.0, "2026-11-12");
-  const neutralVerdict = neutralTracker.getNeatVerdict("2026-11-13");
-  assert.equal(neutralVerdict.goalMode, "neutral");
-  assert.notEqual(
-    neutralVerdict.status,
-    "neat_plateau",
-    "Neutral/no-goal steady weight must not push bulk surplus advice",
-  );
-
-  // SmartCoach reads live BodyweightJournal sync cache (tyaga-bodyweight-sync:<accountId>)
+test("SmartCoach infers deficit from BodyweightJournal cache via Huber-EWMA and requires >=7d span", () => {
   const origLocalStorage = (globalThis as any).localStorage;
   const fakeLsMap = new Map<string, string>();
   (globalThis as any).localStorage = {
@@ -333,10 +299,28 @@ test("BodyweightTracker.getNeatVerdict normalizes elapsed days, treats neutral g
     key: (i: number) => [...fakeLsMap.keys()][i] ?? null,
   };
   try {
+    // Span < 7 days must remain unknown
+    fakeLsMap.set(
+      "tyaga-bodyweight-sync:acc-short-bw",
+      JSON.stringify({
+        entries: [
+          { id: "s1", date: "2026-11-10", weightKg: 80.0, createdAt: 1 },
+          { id: "s2", date: "2026-11-13", weightKg: 80.4, createdAt: 2 },
+        ],
+        goal: { targetWeightKg: 90, startWeightKg: null },
+      }),
+    );
+    const wShort = makeWorkout(["bench"], [], "UTC");
+    wShort.date = "2026-11-13";
+    wShort.exercises[0].sets[0] = { ...wShort.exercises[0].sets[0], weight: 80, reps: 8, rir: 2, done: true };
+    const shortReport = SmartCoach.analyze([wShort], [], "2026-11-13", "UTC", new Date("2026-11-13T12:00:00Z"), "acc-short-bw");
+    assert.equal(shortReport.v2.energyStatus, "unknown");
+
+    // 16 days losing ~0.7 kg/wk = -0.82%/wk -> deficit!
     const syncEntries = Array.from({ length: 16 }, (_, i) => ({
       id: `bw-${i}`,
       date: isoDay("2026-11-01", i),
-      weightKg: Number((85.0 - i * 0.1).toFixed(2)), // losing ~0.7 kg/wk = -0.82%/wk -> deficit!
+      weightKg: Number((85.0 - i * 0.1).toFixed(2)),
       createdAt: 1_795_000_000_000 + i * 86_400_000,
     }));
     fakeLsMap.set(

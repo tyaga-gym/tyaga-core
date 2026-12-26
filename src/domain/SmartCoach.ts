@@ -1,5 +1,5 @@
 import { LaidV2Log } from "./LaidV2Log";
-import { addCalendarDays, localDate } from "../lib/calendar";
+import { addCalendarDays, daysBetween, localDate } from "../lib/calendar";
 import type { Muscle, Routine, Workout } from "../lib/types";
 import { AdaptiveNutritionEngine, NutritionStore } from "./AdaptiveNutritionEngine";
 import { AnalyticsFacts } from "./AnalyticsFacts";
@@ -17,7 +17,6 @@ import { JointGuardEngine, JointPainStore } from "./JointGuardEngine";
 import { LaidDupPlan } from "./LaidDupPlan";
 import {
   MuscleReadiness,
-  type MuscleReadinessItem,
   type MuscleReadinessV2Item,
 } from "./MuscleReadiness";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
@@ -120,9 +119,6 @@ export interface SmartCoachReport {
   status: CoachLoadStatus;
   statusLabel: string;
   headline: string;
-  /** Acute (7д) : Chronic (28д среднее/нед) коэффициент нагрузки (ACWR). */
-  acwr: number | null;
-  acwrLabel: string;
   acuteSets: number;
   chronicWeeklyAvg: number;
   workouts7d: number;
@@ -141,15 +137,13 @@ export interface SmartCoachReport {
   /** Активна ли сейчас разгрузочная неделя (ручная разгрузка, периодическая 5-я неделя или неделя 10 после Лейда). */
   activeDeload: { active: boolean; reason: string } | null;
   biomechanics: WeeklyBiomechanicsReport;
-  readiness: MuscleReadinessItem[];
   ratios: BalanceRatios;
   laidAudit: LaidCycleAudit | null;
-  /** Модуль 6: Единое ядро SmartCoach v2 (EWMA-делoуд, 12-групповая готовность, DDP/Detraining, правила тишины). */
+  /** Единое ядро SmartCoach v2/v3 (Dual-EWMA, 12-групповая готовность, DDP/Detraining, правила тишины). */
   v2: SmartCoachV2Summary;
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 function daysDiff(fromIso: string, toIso: string): number {
   return Math.max(
@@ -199,17 +193,33 @@ export function inferEnergyAndBodyweight(
             energyStatus = bridged.energyStatus;
           }
         }
-        if (energyStatus === "unknown") {
-          const verdict = tracker.getNeatVerdict(today);
-          if (verdict.ratePctPerWeek !== null) {
-            energyStatus =
-              verdict.ratePctPerWeek <= -0.20
-                ? "deficit"
-                : verdict.ratePctPerWeek < 0.12
-                  ? "maintenance"
-                  : verdict.ratePctPerWeek < 0.50
-                    ? "optimal_surplus"
-                    : "high_surplus";
+        if (energyStatus === "unknown" && entries.length >= 2) {
+          const engine = new AdaptiveNutritionEngine();
+          const trend = engine.tdeeEstimator.computeTrendWeight(
+            entries.filter((e) => e.date <= today),
+            null,
+            0.15,
+            0.008,
+            0.6,
+            7,
+            null,
+          );
+          const recent = trend.filter((p) => p.date >= addCalendarDays(today, -21));
+          if (recent.length >= 2) {
+            const span = daysBetween(recent[0].date, recent[recent.length - 1].date);
+            if (span >= 7 && recent[0].metabolicTrendKg > 0) {
+              const rateKgWk =
+                ((recent[recent.length - 1].metabolicTrendKg - recent[0].metabolicTrendKg) * 7) / span;
+              const ratePctWk = (rateKgWk / recent[0].metabolicTrendKg) * 100;
+              energyStatus =
+                ratePctWk <= -0.20
+                  ? "deficit"
+                  : ratePctWk < 0.12
+                    ? "maintenance"
+                    : ratePctWk < 0.50
+                      ? "optimal_surplus"
+                      : "high_surplus";
+            }
           }
         }
       }
@@ -222,7 +232,7 @@ export function inferEnergyAndBodyweight(
 
 /**
  * Детерминированный спортивно-аналитический «умный ИИ-тренер».
- * Анализирует реальный журнал: EWMA-усталость (v2) и ACWR (v1), качество стимула (RIR, SFR),
+ * Анализирует реальный журнал: Dual-EWMA усталость (v2/v3), качество стимула (RIR, SFR),
  * осевую нагрузку, плато по e1RM, баланс жимов/тяг и 12-групповую готовность.
  */
 export class SmartCoach {
@@ -242,10 +252,7 @@ export class SmartCoach {
         ? new Date()
         : new Date(`${today}T12:00:00Z`));
     const bio = BiomechanicsEngine.analyzeWeek(workouts, today, { timeZone, now: effectiveNow });
-    const readiness = MuscleReadiness.fromWorkouts(workouts, today, timeZone);
     const volumeWeek = VolumeLandmarksCalculator.assessWeek(workouts, today, { timeZone, now: effectiveNow });
-    const deloadAssessment = DeloadEngine.assessFatigue(workouts, effectiveNow, timeZone);
-    const rirDrift = deloadAssessment.rirDrift ?? null;
 
     // Выполнение плана за последние 14 дней (decision metric #1)
     let planned14 = 0;
@@ -302,18 +309,6 @@ export class SmartCoach {
     const acuteSets = bio.workingSets;
     const total28Sets = new AnalyticsFacts(workouts, { from: start28, through: today, timeZone, now: effectiveNow }).sets().length;
     const chronicWeeklyAvg = round1(total28Sets / 4);
-    const prior21Sets = Math.max(0, total28Sets - acuteSets);
-
-    // ACWR (Acute:Chronic Workload Ratio): острый 7д объём / хроническая 4-недельная база (требуем ≥1 пред. нед.)
-    const acwr = prior21Sets >= 6 && chronicWeeklyAvg >= 6 ? round2(acuteSets / chronicWeeklyAvg) : null;
-    const acwrLabel =
-      acwr === null
-        ? "Набираем базу"
-        : acwr > 1.45
-          ? "Резкий скачок"
-          : acwr >= 0.8
-            ? "Оптимальная зона"
-            : "Спад объёма";
 
     const ratios = new PersonalRecordsCalculator(recent28, effectiveNow).calculateRatios(timeZone);
 
@@ -434,6 +429,33 @@ export class SmartCoach {
       painFlagsCount: Math.max(painFlagsSummary.count, jointS5.painFlagsCount),
       corePainRepeated: jointS5.corePainRepeated,
     });
+    const avgRirInRange = (fromDate: string, throughDate: string): number | null => {
+      const list = new AnalyticsFacts(workouts, { from: fromDate, through: throughDate, timeZone, now: effectiveNow }).workouts();
+      let sum = 0;
+      let count = 0;
+      for (const w of list) {
+        if (DeloadEngine.isDeloadName(w.name)) continue;
+        for (const e of w.exercises) {
+          for (const s of e.sets) {
+            if (!s.done || s.warmup) continue;
+            if (s.timing && s.timing.restConfidence < 0.7) continue;
+            const rir = LaidV2Log.effectiveRir(s);
+            if (rir !== null && Number.isFinite(rir)) {
+              sum += rir;
+              count++;
+            }
+          }
+        }
+      }
+      return count >= 4 ? sum / count : null;
+    };
+    const recent14AvgRir = avgRirInRange(addCalendarDays(today, -13), today);
+    const prior14AvgRir = avgRirInRange(addCalendarDays(today, -27), addCalendarDays(today, -14));
+    const overallRirDrift =
+      recent14AvgRir !== null && prior14AvgRir !== null
+        ? round1(recent14AvgRir - prior14AvgRir)
+        : null;
+    const rirDrift = deloadV2.rirDrift ?? overallRirDrift;
     const readinessV2 = MuscleReadiness.fromWorkoutsV2(workouts, today, timeZone, now);
 
     const pastCompletedDates = workouts
@@ -503,16 +525,17 @@ export class SmartCoach {
       });
     }
 
-    // 1. Перегрузка по ACWR
-    if (acwr !== null && acwr > 1.45) {
+    // 1. Системная перегрузка по Dual-EWMA v2 (заменяет устаревший ACWR v1)
+    const ewmaMax = Math.max(deloadV2.axialUtilization, deloadV2.localUtilization);
+    if (!isDeloadWeek && ewmaMax >= 1.0) {
       insights.push({
-        id: "acwr-overload",
+        id: "ewma-overload",
         category: "overload",
-        severity: acwr > 1.7 ? "critical" : "warn",
-        title: "Скачок нагрузки выше привычной базы",
-        detail: `За последние 7 дней сделано ${acuteSets} рабочих подходов против среднего ${chronicWeeklyAvg}/нед (коэффициент ACWR ${acwr}). Резкий рост объёма выше 1,45 повышает риск переутомления.`,
+        severity: ewmaMax >= 1.15 ? "critical" : "warn",
+        title: "Высокий накопленный индекс нагрузки (EWMA)",
+        detail: `Осевая нагрузка ${Math.round(deloadV2.axialUtilization * 100)}%, локальная ${Math.round(deloadV2.localUtilization * 100)}% от расчётного ориентира.`,
         action: "На ближайших 2–3 тренировках оставь RIR 2–3 и не добавляй подходы сверх плана.",
-        metric: `ACWR ${acwr}`,
+        metric: `EWMA ${Math.round(ewmaMax * 100)}%`,
       });
     }
 
@@ -575,16 +598,16 @@ export class SmartCoach {
       }
     }
 
-    // 4. Недогруженность по ACWR или отстающим группам (в разгрузочную неделю / при тишине спад объёма — норма, не предупреждаем)
-    if (!isDeloadWeek && !silenceActive && acwr !== null && acwr < 0.7 && acuteSets < 18) {
+    // 4. Недогруженность по недельному объёму (в разгрузочную неделю / при тишине спад объёма — норма, не предупреждаем)
+    if (!isDeloadWeek && !silenceActive && chronicWeeklyAvg >= 8 && acuteSets < chronicWeeklyAvg * 0.65 && acuteSets < 18) {
       insights.push({
-        id: "acwr-underload",
+        id: "volume-underload",
         category: "underload",
         severity: "info",
         title: "Снижение недельного объёма",
-        detail: `За 7 дней выполнено ${acuteSets} подходов против привычных ${chronicWeeklyAvg}/нед (ACWR ${acwr}). Если это не плановая разгрузка — стимула может не хватать для роста.`,
+        detail: `За 7 дней выполнено ${acuteSets} подходов против привычных ${chronicWeeklyAvg}/нед. Если это не плановая разгрузка — стимула может не хватать для роста.`,
         action: "Вернись к привычной частоте тренировок и добери рабочий объём в RIR 1–2.",
-        metric: `ACWR ${acwr}`,
+        metric: `${acuteSets} подх.`,
       });
     }
 
@@ -737,10 +760,11 @@ export class SmartCoach {
           : detraining.active && detraining.rirFloor !== null
             ? `RIR ${detraining.rirFloor}+`
             : null;
-    const freshGroups = readiness.filter((r) => r.state === "ready");
-    const focusLabels = (freshGroups.length ? freshGroups : readiness.slice().sort((a, b) => b.ratio - a.ratio))
-      .slice(0, 2)
-      .map((g) => g.label);
+    const freshGroups = readinessV2.filter((r) => r.canTrain && r.hasRecentLoad);
+    const focusSource = freshGroups.length
+      ? freshGroups.sort((a, b) => b.readinessPct - a.readinessPct)
+      : [...readinessV2].sort((a, b) => b.readinessPct - a.readinessPct);
+    const focusLabels = focusSource.slice(0, 2).map((g) => g.label);
     const nextSession: NextSessionSuggestion = isDeloadWeek
       ? {
           focusLabels: focusLabels.length ? focusLabels : ["Разгрузка"],
@@ -865,9 +889,10 @@ export class SmartCoach {
 
       const p35Start = addCalendarDays(today, -35);
       const recent35 = allUpToToday.filter((w) => w.date >= p35Start && w.date <= today);
-      const sessionsByEx = new Map<
+      const sessionsBySeries = new Map<
         string,
         {
+          exerciseId: string;
           def: NonNullable<ReturnType<typeof exerciseForEntry>>;
           points: Array<{ date: string; bestE1rm: number; confidence: number; avgRir: number | null }>;
           repsObserved: number[];
@@ -878,18 +903,18 @@ export class SmartCoach {
         for (const e of w.exercises) {
           const def = exerciseForEntry(e);
           if (!def?.recording.e1rmEligible || painExerciseIds.has(e.exerciseId)) continue;
-          let best = 0;
-          let bestConf = 0;
-          let rirSum = 0;
-          let rirN = 0;
-          const repsList: number[] = [];
+          const byKey = new Map<string, { best: number; bestConf: number; rirSum: number; rirN: number; repsList: number[] }>();
           for (const s of e.sets) {
             if (!LaidV2Log.working(e, s)) continue;
-            repsList.push(s.reps);
+            const cRest = s.timing?.restConfidence ?? 1.0;
+            if (cRest < 0.7) continue;
+            const seriesKey = ExecutionIdentity.key(e, s);
+            const cur = byKey.get(seriesKey) ?? { best: 0, bestConf: 0, rirSum: 0, rirN: 0, repsList: [] };
+            cur.repsList.push(s.reps);
             const actualRir = LaidV2Log.effectiveRir(s);
             if (actualRir !== null) {
-              rirSum += actualRir;
-              rirN++;
+              cur.rirSum += actualRir;
+              cur.rirN++;
             }
             const est = OneRepMaxFormulas.estimateV2({
               weight: s.weight,
@@ -897,31 +922,49 @@ export class SmartCoach {
               rir: actualRir,
               loadMode: def.recording.loadMode,
               implementCount: def.recording.implementCount,
-              currentBodyweightKg: e.bodyMassKg,
+              currentBodyweightKg: e.bodyMassKg ?? currentBodyweightKg,
               assistanceKg: s.assistanceKg,
               isWarmup: s.warmup,
               e1rmEligible: def.recording.e1rmEligible,
+              exerciseId: def.id,
+              familyId: def.familyId,
+              restConfidence: cRest,
             });
-            if (!est.isExcludedFromTrend && est.e1rm > best) {
-              best = est.e1rm;
-              bestConf = est.confidence;
+            if (!est.isExcludedFromTrend && est.e1rm > cur.best) {
+              cur.best = est.e1rm;
+              cur.bestConf = est.confidence;
             }
+            byKey.set(seriesKey, cur);
           }
-          if (best > 0) {
-            const bucket = sessionsByEx.get(e.exerciseId) ?? { def, points: [], repsObserved: [] };
+          for (const [seriesKey, cur] of byKey) {
+            if (cur.best <= 0) continue;
+            const bucket = sessionsBySeries.get(seriesKey) ?? {
+              exerciseId: e.exerciseId,
+              def,
+              points: [],
+              repsObserved: [],
+            };
             bucket.points.push({
               date: w.date,
-              bestE1rm: best,
-              confidence: bestConf,
-              avgRir: rirN > 0 ? rirSum / rirN : null,
+              bestE1rm: cur.best,
+              confidence: cur.bestConf,
+              avgRir: cur.rirN > 0 ? cur.rirSum / cur.rirN : null,
             });
-            bucket.repsObserved.push(...repsList);
-            sessionsByEx.set(e.exerciseId, bucket);
+            bucket.repsObserved.push(...cur.repsList);
+            sessionsBySeries.set(seriesKey, bucket);
           }
         }
       }
       const inv = toProgressionInventory(GymInventoryStore.read());
-      for (const [exId, { def, points: pts, repsObserved }] of sessionsByEx) {
+      const energyPhase =
+        energyStatus === "deficit"
+          ? "deficit"
+          : energyStatus === "maintenance"
+            ? "maintenance"
+            : energyStatus === "optimal_surplus" || energyStatus === "high_surplus"
+              ? "surplus"
+              : "unknown";
+      for (const [, { exerciseId: exId, def, points: pts, repsObserved }] of sessionsBySeries) {
         if (pts.length < 4) continue;
         const firstDate = earliestDateByEx.get(exId);
         const weeksInCurrentVariant = firstDate ? Math.max(1, Math.floor(daysDiff(firstDate, today) / 7)) : 1;
@@ -946,7 +989,11 @@ export class SmartCoach {
           loadMode: def.recording.loadMode,
           implementCount: def.recording.implementCount,
           currentBodyweightKg,
+          exerciseId: def.id,
+          familyId: def.familyId,
           globalDeloadRecommended: deloadV2.status === "deload_recommended",
+          energyPhase,
+          suppressFalseCutPlateau: energyPhase === "deficit" && pts[pts.length - 1].bestE1rm >= pts[0].bestE1rm * 0.985,
           inventory: inv,
         });
         if (pDec.isPlateau) {
@@ -1047,8 +1094,6 @@ export class SmartCoach {
       status,
       statusLabel,
       headline,
-      acwr,
-      acwrLabel,
       acuteSets,
       chronicWeeklyAvg,
       workouts7d: recent7.length,
@@ -1063,7 +1108,6 @@ export class SmartCoach {
       painFlagsSummary,
       activeDeload,
       biomechanics: bio,
-      readiness,
       ratios,
       laidAudit,
       v2,

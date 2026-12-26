@@ -135,17 +135,16 @@ test("RIR-adjusted 1RM and BiomechanicsEngine accurately model RIR, rep zones, a
   assert.ok(report.signals.some((s) => s.id === "high-failure-ratio"));
   assert.ok(report.signals.some((s) => s.id === "chest-upper-gap"));
 
-  // MuscleReadiness differentiates brutal failure session from light session
+  // MuscleReadiness V2 differentiates brutal failure session from light session
   const heavyChest = makeDone("bench", "2026-11-10", Array.from({ length: 10 }, () => ({ weight: 100, reps: 6, rir: 0 })));
-  const readinessHeavy = MuscleReadiness.fromWorkouts([heavyChest], "2026-11-11", "UTC");
+  const readinessHeavy = MuscleReadiness.fromWorkoutsV2([heavyChest], "2026-11-11", "UTC", new Date("2026-11-11T12:00:00Z"));
   const chestHeavy = readinessHeavy.find((g) => g.id === "chest")!;
-  assert.equal(chestHeavy.state, "fatigued", "10 sets to failure yesterday leaves chest fatigued");
+  assert.ok(chestHeavy.readinessPct < 75, "10 sets to failure yesterday leaves chest fatigued");
 
   const lightChest = makeDone("bench", "2026-11-10", [{ weight: 60, reps: 8, rir: 4 }]);
-  const readinessLight = MuscleReadiness.fromWorkouts([lightChest], "2026-11-11", "UTC");
+  const readinessLight = MuscleReadiness.fromWorkoutsV2([lightChest], "2026-11-11", "UTC", new Date("2026-11-11T12:00:00Z"));
   const chestLight = readinessLight.find((g) => g.id === "chest")!;
-  assert.equal(chestLight.state, "recovering");
-  assert.ok(chestLight.ratio > chestHeavy.ratio, "lighter session recovers faster than 10 sets to failure");
+  assert.ok(chestLight.readinessPct > chestHeavy.readinessPct, "lighter session recovers faster than 10 sets to failure");
 });
 
 test("David Laid DUP updates wave-aux reps across weeks, excludes partial ROM from 1RM estimate, and audits axial load", () => {
@@ -171,11 +170,11 @@ test("David Laid DUP updates wave-aux reps across weeks, excludes partial ROM fr
   assert.deepEqual(pp2.sets.map((s) => s.reps), [8, 8, 8]);
   assert.match(pp2.progressionNote!, /Волна недели: 3 × 8/);
 
-  // Partial ROM set must not corrupt full-ROM 1RM estimate
+  // Partial ROM set must not corrupt full-ROM 1RM estimate (canonical Anchored Exponential)
   const partialSquat = makeDone("squat", "2026-11-12", [{ weight: 180, reps: 5, rir: 1, rom: "shortened_partial" }]);
   const fullSquat = makeDone("squat", "2026-11-12", [{ weight: 110, reps: 5, rir: 1, rom: "full" }]);
   assert.equal(LaidDupPlan.estimate([partialSquat], "squat"), null);
-  assert.equal(LaidDupPlan.estimate([partialSquat, fullSquat], "squat"), 128.3);
+  assert.equal(LaidDupPlan.estimate([partialSquat, fullSquat], "squat"), 127.4);
 
   // Deduplication keeps latest revision of a workout
   const badRev = makeDone("bench", "2026-11-12", [{ weight: 250, reps: 5, rir: 0 }]);
@@ -184,7 +183,7 @@ test("David Laid DUP updates wave-aux reps across weeks, excludes partial ROM fr
   const fixedRev = makeDone("bench", "2026-11-12", [{ weight: 90, reps: 5, rir: 1 }]);
   fixedRev.id = "same-workout";
   fixedRev.revision = 2;
-  assert.equal(LaidDupPlan.estimate([badRev, fixedRev], "bench"), 105);
+  assert.equal(LaidDupPlan.estimate([badRev, fixedRev], "bench"), 104.3);
 
   // Audit flags pull-before-legs in classic 6x1 (Pull 1 Wed → Legs 2 Thu)
   const audit = BiomechanicsEngine.auditLaidCycle(cycle, [], "2026-11-12");

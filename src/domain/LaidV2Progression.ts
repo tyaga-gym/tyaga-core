@@ -73,7 +73,7 @@ export class LaidV2Progression {
             !["normal", "calibration"].includes(plan.mode) || !LaidV2Log.trustedRest(s) || rir === null || rir < 1 || rir > 3 ||
             s.weight <= 0 || s.reps + rir > 12 || (plan.mode === "normal" && !this.loadComparable(e, s))) continue;
           comparableCount++;
-          const estimate = OneRepMaxFormulas.rirAdjustedEpley(s.weight, s.reps, rir) ?? 0;
+          const estimate = OneRepMaxFormulas.rirAdjustedAnchored(s.weight, s.reps, rir, 12) ?? 0;
           if (estimate > value) {
             value = estimate;
             best = { weight: s.weight, reps: s.reps, rir, restSeconds: LaidV2Log.measuredSeconds(s)! };
@@ -135,8 +135,8 @@ export class LaidV2Progression {
       const load = LaidV2Log.load(entry, set);
       // A reported large reserve is evidence of ease, not a precise number of extra reps.
       // Compare against this day's target, not a lifetime best or the previous wave's load.
-      const estimatedGain = OneRepMaxFormulas.epley(load, set.reps + reserve) /
-        OneRepMaxFormulas.epley(target.loadKg, target.reps + target.rir) - 1;
+      const estimatedGain = OneRepMaxFormulas.anchoredE1rm(load, set.reps + reserve) /
+        OneRepMaxFormulas.anchoredE1rm(target.loadKg, target.reps + target.rir) - 1;
       const extraReps = set.reps > target.reps && delta >= 1.5 && rir >= target.rir - 0.5;
       const extraReserve = set.reps >= target.reps && reserve - target.rir >= 1;
       const up = load >= target.loadKg && rir > 0 && estimatedGain > 0 && (extraReps || extraReserve);

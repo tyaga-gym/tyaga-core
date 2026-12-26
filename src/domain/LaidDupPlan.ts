@@ -762,7 +762,7 @@ export class LaidDupPlan {
   }
 
   /**
-   * Оценка RIR-нормализованного 1ПМ (Хелмс/Эпли) по последним тренировкам для подсказок калибровки.
+   * Оценка RIR-нормализованного 1ПМ (Anchored Exponential) по последним тренировкам для подсказок калибровки.
    */
   static calibrationEstimateForLift(
     workouts: readonly Workout[],
@@ -781,7 +781,7 @@ export class LaidDupPlan {
           if (!set.done || set.warmup || set.weight <= 0 || set.reps < 1 || set.reps > 12) continue;
           const rom = set.execution?.rom ?? entry.execution?.rom;
           if (rom === "shortened_partial" || rom === "lengthened_partial") continue;
-          const est = OneRepMaxFormulas.rirAdjustedEpley(set.weight, set.reps, set.rir);
+          const est = OneRepMaxFormulas.rirAdjustedAnchored(set.weight, set.reps, set.rir, 12);
           if (est !== null && (best1Rm === null || est > best1Rm)) best1Rm = est;
         }
       }
@@ -3112,8 +3112,8 @@ export class LaidDupPlan {
               matchedSession = true;
               if (actualTopKg === null || set.weight > actualTopKg) actualTopKg = set.weight;
               if (set.reps <= 12) {
-                const est = OneRepMaxFormulas.epley(set.weight, set.reps);
-                if (est !== null && (actualE1rm === null || est > actualE1rm)) {
+                const est = OneRepMaxFormulas.anchoredE1rm(set.weight, set.reps);
+                if (est > 0 && (actualE1rm === null || est > actualE1rm)) {
                   actualE1rm = Math.round(est * 10) / 10;
                 }
               }

@@ -176,21 +176,22 @@ export class WeakLinkAnalyzer {
     return null;
   }
 
-  /** Считает эффективный e1RM подхода с учётом веса тела для подтягиваний. */
+  /** Считает эффективный e1RM подхода с учётом веса тела (k_bm) и канонической Anchored Exponential кривой. */
   private effectiveSetE1rm(entry: WorkoutExercise, weight: number, reps: number, assistanceKg?: number): number {
     const def = exerciseForEntry(entry);
-    const loadMode = def?.recording.loadMode;
-    let totalLoad = weight;
-    if (loadMode === "bodyweight") {
-      totalLoad = this.bodyMassKg;
-    } else if (loadMode === "added_bodyweight") {
-      totalLoad = this.bodyMassKg + Math.max(0, weight);
-    } else if (loadMode === "assisted_bodyweight") {
-      const assist = typeof assistanceKg === "number" && Number.isFinite(assistanceKg) ? assistanceKg : weight;
-      totalLoad = Math.max(15, this.bodyMassKg - Math.max(0, assist));
-    }
+    const loadMode = def?.recording.loadMode ?? "total_external";
+    const totalLoad =
+      OneRepMaxFormulas.effectiveLoadKg({
+        weight,
+        loadMode,
+        implementCount: 1,
+        bodyweightTrendKg: entry.bodyMassKg ?? this.bodyMassKg,
+        assistanceKg,
+        exerciseId: def?.id ?? entry.exerciseId,
+        familyId: def?.familyId,
+      }) ?? 0;
     if (totalLoad <= 0 || reps < 1 || reps > 15) return 0;
-    return OneRepMaxFormulas.round(OneRepMaxFormulas.epley(totalLoad, reps));
+    return OneRepMaxFormulas.round(OneRepMaxFormulas.anchoredE1rm(totalLoad, reps));
   }
 
   private extractPatterns(): Record<PatternKey, PatternBest> {

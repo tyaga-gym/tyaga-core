@@ -3,13 +3,11 @@ import { ENERGY_CAPACITY_MULTIPLIER } from "./AdaptiveNutritionEngine";
 import { AnalyticsFacts } from "./AnalyticsFacts";
 import { ExecutionIdentity } from "./ExecutionIdentity";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
-import { workingSets as workingSetsText } from "../lib/quantity";
 /**
  * DeloadEngine
  *
- * v1: Recorded-workload summary and optional deload templates (kept for backward compatibility).
- * v2: Dual-EWMA fatigue model (axial/CNS τ=4d + local/muscular τ=10d) with multi-signal
- * reactive deload triggers (S1..S5), long-lever biomechanics & energy-status modifiers.
+ * Dual-EWMA fatigue model (axial/CNS τ=4d + local/muscular τ=10d) with multi-signal
+ * reactive deload triggers (S1..S5), continuous kEnergy scaling, and deload workout transforms.
  */
 
 import type { Exercise, Workout, SetEntry } from "../lib/types";
@@ -41,6 +39,8 @@ export interface DeloadEvaluateV2Options {
   timeZone?: string;
   isLongLimbed?: boolean;
   energyStatus?: EnergyStatus;
+  /** Суточный энергетический баланс (ккал/сут) для непрерывного масштабирования kEnergy (Блок 5.2 #8). */
+  dailyBalanceKcal?: number;
   currentBodyweightKg?: number;
   painFlagsCount?: number;
   corePainRepeated?: boolean;
@@ -49,6 +49,8 @@ export interface DeloadEvaluateV2Options {
 export interface DeloadEvaluationV2 {
   status: "optimal" | "productive_overreach" | "deload_recommended" | "pain_reported";
   workouts35d: number;
+  workingSets35d: number;
+  failureSets35d: number;
   recommendedMode: DeloadModeV2;
   axialUtilization: number;
   localUtilization: number;
@@ -181,186 +183,10 @@ export const DELOAD_PRESETS: Record<DeloadMode, DeloadConfig> = {
   },
 };
 
-export interface FatigueAssessment {
-  fatigueScore: number; // 0-100 heuristic of recorded workload, not measured fatigue
-  status: "fresh" | "optimal" | "fatigued" | "overreaching";
-  statusLabel: string;
-  /** `null`, когда по записанной работе разгрузка не напрашивается: формат тогда выбирает сам человек. */
-  recommendedMode: DeloadMode | null;
-  reason: string;
-  recentWorkoutsCount: number;
-  recentSetsCount: number;
-  recentFailureSetsCount: number;
-  /** Наблюдаемые паттерны из дневника (последние 14 дн. против предыдущих 15–42 дн.): число упражнений со спадом e1RM ≥3%. */
-  performanceDips?: number;
-  /** Сдвиг среднего RIR за 14 дн. против предыдущего окна (отрицательный = те же тренировки даются тяжелее). */
-  rirDrift?: number | null;
-  /** Честная формулировка без «диагноза ЦНС». */
-  observedPatternNote?: string;
-}
-
 export class DeloadEngine {
   /**
-   * Summarizes recorded workload over 30 calendar dates. It cannot measure
-   * fatigue, CNS state, recovery or diagnose overreaching from set counts.
-   * - Workout frequency
-   * - Total working sets
-   * - Frequency of failure sets (RIR = 0)
-   * - Training density
+   * Название программы с пометкой разгрузки: «Ноги А [Разгрузка]».
    */
-  public static assessFatigue(
-    workouts: Workout[],
-    now = new Date(),
-    timeZone = browserTimeZone(),
-  ): FatigueAssessment {
-    const today = localDate(now, timeZone);
-    const startDate = addCalendarDays(today, -29);
-
-    // Filter workouts from last 30 days
-    const recent = new AnalyticsFacts(workouts, { from: startDate, through: today, now, timeZone }).workouts();
-
-    let totalWorkingSets = 0;
-    let failureSets = 0;
-
-    for (const w of recent) {
-      for (const e of w.exercises) {
-        for (const s of e.sets) {
-          if (s.done && !s.warmup) {
-            totalWorkingSets++;
-            if (effectiveRir(s) === 0) {
-              failureSets++;
-            }
-          }
-        }
-      }
-    }
-
-    // Multi-session observed performance trend (14d vs prior 15–42d) & RIR drift
-    const recent14Start = addCalendarDays(today, -13);
-    const priorEnd = addCalendarDays(today, -14);
-    const priorStart = addCalendarDays(today, -41);
-    const recent14 = new AnalyticsFacts(workouts, { from: recent14Start, through: today, now, timeZone }).workouts();
-    const prior28 = new AnalyticsFacts(workouts, { from: priorStart, through: priorEnd, now, timeZone }).workouts();
-
-    const collectWindow = (list: Workout[]) => {
-      const bestByEx = new Map<string, number>();
-      let rirSum = 0;
-      let rirCount = 0;
-      for (const w of list) {
-        if (DeloadEngine.isDeloadName(w.name)) continue;
-        for (const e of w.exercises) {
-          const def = exerciseForEntry(e);
-          for (const s of e.sets) {
-            if (!s.done || s.warmup) continue;
-            const rir = effectiveRir(s);
-            if (rir !== null && Number.isFinite(rir)) {
-              rirSum += rir;
-              rirCount++;
-            }
-            if (def?.recording.e1rmEligible && s.weight > 0 && s.reps >= 1 && s.reps <= 10) {
-              const est = OneRepMaxFormulas.epley(s.weight, s.reps);
-              const prev = bestByEx.get(e.exerciseId) ?? 0;
-              if (est > prev) bestByEx.set(e.exerciseId, est);
-            }
-          }
-        }
-      }
-      return { bestByEx, avgRir: rirCount >= 4 ? rirSum / rirCount : null };
-    };
-
-    const curWin = collectWindow(recent14);
-    const prevWin = collectWindow(prior28);
-    let performanceDips = 0;
-    for (const [exId, curBest] of curWin.bestByEx) {
-      const prevBest = prevWin.bestByEx.get(exId);
-      if (prevBest && prevBest > 0 && (curBest - prevBest) / prevBest <= -0.03) {
-        performanceDips++;
-      }
-    }
-    const rirDrift =
-      curWin.avgRir !== null && prevWin.avgRir !== null
-        ? Math.round((curWin.avgRir - prevWin.avgRir) * 10) / 10
-        : null;
-
-    const observedParts: string[] = [];
-    if (performanceDips >= 2) observedParts.push(`спад e1RM ≥3% в ${performanceDips} упр.`);
-    if (rirDrift !== null && rirDrift <= -0.6) observedParts.push(`средний RIR стал тяжелее на ${Math.abs(rirDrift)}`);
-    const observedPatternNote = observedParts.length
-      ? `Паттерн совместим с накопленной усталостью (${observedParts.join("; ")}).`
-      : undefined;
-
-    // Heuristics:
-    // Workouts count > 14 in 30 days (+20)
-    // Working sets > 120 in 30 days (+30)
-    // Failure sets > 20 in 30 days (+30)
-    // Multi-session performance dip / negative RIR drift (+15)
-    let score = totalWorkingSets ? 15 : 0;
-    if (recent.length >= 12) score += 20;
-    if (recent.length >= 18) score += 15;
-    if (totalWorkingSets >= 100) score += 25;
-    if (totalWorkingSets >= 160) score += 15;
-    if (failureSets >= 15) score += 25;
-    if (performanceDips >= 2) score += 15;
-    if (rirDrift !== null && rirDrift <= -0.6) score += 10;
-
-    score = Math.min(100, score);
-    const trendFields = { performanceDips, rirDrift, ...(observedPatternNote ? { observedPatternNote } : {}) };
-
-    if (score >= 75) {
-      return {
-        fatigueScore: score,
-        status: "overreaching",
-        statusLabel: "Очень высокий записанный объём",
-        recommendedMode: "volume",
-        reason: `За 30 дней записано ${workingSetsText(totalWorkingSets)} (${failureSets} с RIR 0). Если результаты падают и усталость сохраняется, попробуй уменьшить объём. По журналу нельзя определить состояние ЦНС или перетренированность.`,
-        recentWorkoutsCount: recent.length,
-        recentSetsCount: totalWorkingSets,
-        recentFailureSetsCount: failureSets,
-        ...trendFields,
-      };
-    } else if (score >= 50) {
-      return {
-        fatigueScore: score,
-        status: "fatigued",
-        statusLabel: "Высокий записанный объём",
-        recommendedMode: "volume",
-        reason: "Сопоставь объём с самочувствием и прогрессом. При накопленной усталости можно сократить подходы; сам объём не доказывает необходимость разгрузки.",
-        recentWorkoutsCount: recent.length,
-        recentSetsCount: totalWorkingSets,
-        recentFailureSetsCount: failureSets,
-        ...trendFields,
-      };
-    } else if (score >= 30) {
-      return {
-        fatigueScore: score,
-        status: "optimal",
-        statusLabel: "Умеренный записанный объём",
-        recommendedMode: null,
-        reason: "Журнал показывает умеренный объём, но не измеряет восстановление. Решение о разгрузке зависит от самочувствия и динамики результатов. Формат ниже выбери сам.",
-        recentWorkoutsCount: recent.length,
-        recentSetsCount: totalWorkingSets,
-        recentFailureSetsCount: failureSets,
-        ...trendFields,
-      };
-    } else {
-      return {
-        fatigueScore: score,
-        status: "fresh",
-        statusLabel: totalWorkingSets ? "Небольшой записанный объём" : "Нет записанной работы за 30 дней",
-        recommendedMode: null,
-        reason: "По журналу разгрузка не напрашивается: записанного объёма немного. Недостаток записей не означает готовность к нагрузке — учитывай пропущенные тренировки, сон, самочувствие и прогресс. Формат ниже выбери сам.",
-        recentWorkoutsCount: recent.length,
-        recentSetsCount: totalWorkingSets,
-        recentFailureSetsCount: failureSets,
-        ...trendFields,
-      };
-    }
-  }
-
-  /**
-   * Generates a deload version of a workout session according to the chosen deload config.
-   */
-  /** Название программы с пометкой разгрузки: «Ноги А [Разгрузка]». */
   static readonly SUFFIX = " [Разгрузка]";
   static isDeloadName(name: string) {
     return DeloadEngine.baseName(name) !== name.trim();
@@ -476,7 +302,10 @@ export class DeloadEngine {
     const painFlagsCount = options.painFlagsCount ?? 0;
     const corePainRepeated = options.corePainRepeated === true;
 
-    const kEnergy = ENERGY_CAPACITY_MULTIPLIER[energyStatus];
+    const kEnergy =
+      options.dailyBalanceKcal !== undefined && Number.isFinite(options.dailyBalanceKcal)
+        ? Math.max(0.72, Math.min(1.15, 1.0 + (0.18 * options.dailyBalanceKcal) / 500))
+        : ENERGY_CAPACITY_MULTIPLIER[energyStatus];
     const capAxial = round2(BASE_CAP_AXIAL * kEnergy);
     const capLocal = round2(BASE_CAP_LOCAL * kEnergy);
 
@@ -490,6 +319,8 @@ export class DeloadEngine {
     }).workouts();
 
     const dailyLoad = new Map<string, { axial: number; local: number }>();
+    let workingSets35d = 0;
+    let failureSets35d = 0;
     let totalRecentWorkingSets = 0;
     let heavyLowRepSets = 0;
     const last14Start = addCalendarDays(today, -13);
@@ -506,7 +337,9 @@ export class DeloadEngine {
         const localScale = mExAxial > 0.2 ? 1.0 : 0.6;
         for (const s of e.sets) {
           if (!s.done || s.warmup) continue;
+          workingSets35d++;
           const rir = effectiveRir(s);
+          if (rir === 0) failureSets35d++;
           const mRir =
             rir === 0
               ? 1.35
@@ -583,16 +416,23 @@ export class DeloadEngine {
           if (!def?.recording.e1rmEligible) continue;
           for (const s of e.sets) {
             if (!LaidV2Log.working(e, s)) continue;
+            // Исключаем недоотдохнувшие / холодные подходы (c_rest < 0.70) из сигнала падения силы S1 (Блок 1.3)
+            const cRest = s.timing?.restConfidence ?? 1.0;
+            if (cRest < 0.7) continue;
             const est = OneRepMaxFormulas.estimateV2({
               weight: s.weight,
               reps: s.reps,
               rir: effectiveRir(s),
               loadMode: def.recording.loadMode,
               implementCount: def.recording.implementCount,
-              currentBodyweightKg: e.bodyMassKg,
+              currentBodyweightKg: e.bodyMassKg ?? options.currentBodyweightKg,
               assistanceKg: s.assistanceKg,
               isWarmup: s.warmup,
               e1rmEligible: true,
+              exerciseId: def.id,
+              familyId: def.familyId,
+              restConfidence: cRest,
+              maxEffectiveReps: 12,
             });
             if (est.isExcludedFromTrend || est.e1rm <= 0) continue;
             const minConf = est.isFallbackRIR ? 0.4 : 0.7;
@@ -616,12 +456,17 @@ export class DeloadEngine {
     const recent7E1rm = collectSessionE1rms(recent7Workouts);
     const prior21E1rm = collectSessionE1rms(prior21Workouts);
     const dropByExercise = new Map<string, number>();
+    const isPressExercise = (exId: string) =>
+      /bench|press|dip|ohp|incline/i.test(exId);
     for (const [key, recent] of recent7E1rm) {
       const prior = prior21E1rm.get(key);
       if (!prior) continue;
       const priorAvg = average(prior.values);
       const changePct = ((average(recent.values) - priorAvg) / priorAvg) * 100;
-      if (changePct <= -2.5) {
+      // На дефиците для жимов расширяем порог S1 до -4.0% (гликоген + изменение рычагов грудной клетки, Блок 2.3)
+      const s1Threshold =
+        energyStatus === "deficit" && isPressExercise(recent.exerciseId) ? -4.0 : -2.5;
+      if (changePct <= s1Threshold) {
         const dropPct = Math.round(changePct * 10) / 10;
         dropByExercise.set(recent.exerciseId, Math.min(dropPct, dropByExercise.get(recent.exerciseId) ?? 0));
       }
@@ -639,6 +484,7 @@ export class DeloadEngine {
           const spec = exerciseForEntry(e)?.recording;
           if (!spec || spec.type === "duration" || spec.loadMode === "legacy_unspecified") continue;
           for (const s of e.sets) {
+            if (s.timing && s.timing.restConfidence < 0.7) continue;
             const rir = effectiveRir(s);
             if (rir === null) continue;
             // On assisted machines the stack is assistance, not resistance. Only compare
@@ -785,6 +631,8 @@ export class DeloadEngine {
     return {
       status,
       workouts35d: ewmaWorkouts.length,
+      workingSets35d,
+      failureSets35d,
       recommendedMode,
       axialUtilization,
       localUtilization,

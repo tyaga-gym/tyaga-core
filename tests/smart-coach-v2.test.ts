@@ -62,11 +62,11 @@ test("1. e1rm_null_rir_fallback: weight=100, reps=5, rir=null -> no invented res
   assert.equal(res.isExcludedFromTrend, false);
   assert.equal(res.effectiveReps, 5);
   assert.equal(res.e1rm, OneRepMaxFormulas.round(OneRepMaxFormulas.smoothE1rm(100, 5)));
-  assert.equal(res.confidence, 0.45);
+  assert.equal(res.confidence, 0.5);
 });
 
 // 2. e1rm_high_rep_exclusion
-test("2. e1rm_high_rep_exclusion: weight=20, reps=16, rir=4 (R_tot=19.75 > 18) -> excluded from trend", () => {
+test("2. e1rm_high_rep_exclusion: weight=20, reps=16, rir=4 (R_tot=20 > 15) -> excluded from trend", () => {
   const res = OneRepMaxFormulas.estimateV2({
     weight: 20,
     reps: 16,
@@ -76,7 +76,7 @@ test("2. e1rm_high_rep_exclusion: weight=20, reps=16, rir=4 (R_tot=19.75 > 18) -
     isWarmup: false,
     e1rmEligible: true,
   });
-  assert.equal(res.effectiveReps, 19.75);
+  assert.equal(res.effectiveReps, 20);
   assert.equal(res.isExcludedFromTrend, true);
   assert.equal(res.e1rm, 0);
 });
@@ -215,7 +215,7 @@ test("IntraSessionAutoregulator: scales assisted_bodyweight net load, infers fai
   });
   assert.equal(heavyAssist.adjustedWeight, 65);
 
-  // C2: actualRIR=null with rep drop (3 vs 5 @ target RIR 2) infers RIR <= 0.5 -> severe_drop + Stop-Set
+  // v3: actualRIR=null with rep drop (3 vs 5) does NOT fabricate RIR 0.5 -> fatigued (no Stop-Set)
   const missedWithNullRir = IntraSessionAutoregulator.evaluate({
     exerciseId: "squat",
     isCompoundAxial: true,
@@ -227,8 +227,8 @@ test("IntraSessionAutoregulator: scales assisted_bodyweight net load, infers fai
     actualRIR: null,
     remainingSetsCount: 3,
   });
-  assert.equal(missedWithNullRir.status, "severe_drop");
-  assert.equal(missedWithNullRir.dropLastSet, true);
+  assert.equal(missedWithNullRir.status, "fatigued");
+  assert.equal(missedWithNullRir.dropLastSet, false);
 
   // C5: fatigued (-2.0) lowers weight (-5%) without simultaneously cutting repCap
   const fatiguedNoDoublePenalty = IntraSessionAutoregulator.evaluate({
@@ -443,9 +443,8 @@ test("DUP v2 ignores unmarked numeric RIR when evaluating recovery drift", () =>
   });
   assert.ok(!assessment.triggeredSignals.includes("S2_rir_drift"));
 
-  const fatigueSummary = DeloadEngine.assessFatigue(workouts, new Date(`${today}T12:00:00Z`), "UTC");
-  assert.equal(fatigueSummary.rirDrift, 0);
-  assert.equal(fatigueSummary.recentFailureSetsCount, 0);
+  assert.equal(assessment.rirDrift, 0);
+  assert.equal(assessment.workingSets35d > 0, true);
 });
 
 test("DUP v2 EWMA ignores numeric RIR without explicit provenance", () => {
