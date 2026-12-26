@@ -136,6 +136,11 @@ export const SEED_KINEMATICS_74: Readonly<Record<string, KinematicDescriptor>> =
     { torsoAngleDeg: 80, forearmRotation: "neutral" },
     { supportType: "chest_or_back_supported", loadVector: "gravity_vertical", peakTorqueZone: "mid", implement: "dumbbell" },
   ),
+  "back-extension-weighted": makeDescriptor(
+    { spinal_isometric_extension: 1.0, hip_extension: 0.7 },
+    { torsoAngleDeg: 45, hipFlexionDeg: 80 },
+    { supportType: "free_standing", loadVector: "gravity_vertical", peakTorqueZone: "lengthened", implement: "dumbbell" },
+  ),
   "back-extension": makeDescriptor(
     { spinal_isometric_extension: 1.0, hip_extension: 0.7 },
     { torsoAngleDeg: 45, hipFlexionDeg: 80 },
@@ -241,6 +246,11 @@ export const SEED_KINEMATICS_74: Readonly<Record<string, KinematicDescriptor>> =
     { elbow_extension: 1.0 },
     { shoulderFlexionDeg: 145, forearmRotation: "neutral" },
     { supportType: "seated_unsupported", loadVector: "cable_aligned", peakTorqueZone: "lengthened", implement: "cable" },
+  ),
+  "french-press-cable": makeDescriptor(
+    { elbow_extension: 1.0 },
+    { shoulderFlexionDeg: 145, forearmRotation: "pronated", torsoAngleDeg: 85 },
+    { supportType: "free_standing", loadVector: "cable_aligned", peakTorqueZone: "lengthened", implement: "cable" },
   ),
   "skullcrusher-ez": makeDescriptor(
     { elbow_extension: 1.0 },

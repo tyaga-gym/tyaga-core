@@ -109,18 +109,13 @@ test("TC4: Family filter excludes unrelated shrugs for row-bent-bar and ranks ca
   const elbowLogs: JointPainLog[] = [{ zone: "elbow", severity: 2, timestamp: NOW - DAY_MS }];
   assert.equal(guard.evaluateExerciseSafety("skullcrusher-ez", elbowLogs, true, NOW).action, "block_swap_required");
 
-  const triSwaps = guard.recommendSwap("skullcrusher-ez", 40, elbowLogs, true, NOW, STANDARD_GYM_INVENTORY_ADAPTER, 3);
-  assert.equal(triSwaps[0].targetExerciseId, "extension-overhead-cable");
-  assert.equal(triSwaps[0].score, 0.666);
-  assert.equal(triSwaps[0].estimatedWorkingWeightKg, 22.5);
-
-  assert.equal(triSwaps[1].targetExerciseId, "extension-v-pushdown");
-  assert.equal(triSwaps[1].score, 0.1853);
-  assert.equal(triSwaps[1].estimatedWorkingWeightKg, 27.5);
-
-  assert.equal(triSwaps[2].targetExerciseId, "triceps-push");
-  assert.equal(triSwaps[2].score, 0.1823);
-  assert.equal(triSwaps[2].estimatedWorkingWeightKg, 25);
+  const triSwaps = guard.recommendSwap("skullcrusher-ez", 40, elbowLogs, true, NOW, STANDARD_GYM_INVENTORY_ADAPTER, 4);
+  assert.deepEqual(triSwaps.map((s) => [s.targetExerciseId, s.score, s.estimatedWorkingWeightKg]), [
+    ["extension-overhead-cable", 0.666, 22.5],
+    ["french-press-cable", 0.666, 22.5],
+    ["extension-v-pushdown", 0.1853, 27.5],
+    ["triceps-push", 0.1823, 25],
+  ]);
 });
 
 test("TC5: DeloadEngine v2 S5_pain contract applies 14-day window and 24-hour episode deduplication", () => {

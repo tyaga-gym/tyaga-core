@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { AnalyticsFacts } from "../src/domain/AnalyticsFacts";
+import { VolumeLandmarksCalculator } from "../src/domain/VolumeLandmarks";
 import { EXERCISES, exerciseById, makeWorkout } from "../src/lib/model";
 import { MuscleParticipation } from "../src/domain/MuscleParticipation";
 import { ExerciseAlternativesFinder, detectExerciseEquipment } from "../src/domain/ExerciseAlternatives";
@@ -146,6 +148,74 @@ test("RIR-adjusted 1RM and BiomechanicsEngine accurately model RIR, rep zones, a
   const chestLight = readinessLight.find((g) => g.id === "chest")!;
   assert.equal(chestLight.state, "recovering");
   assert.ok(chestLight.ratio > chestHeavy.ratio, "lighter session recovers faster than 10 sets to failure");
+});
+
+function timedHolds() {
+  const w = makeDone("crunch", "2026-11-11", [0, 0, 0, 0, 6, 6, null].map(rir => ({ weight: 0, reps: 1, rir })));
+  const entry = w.exercises[0];
+  const base = exerciseById("crunch")!;
+  entry.exerciseId = "custom:hold:1";
+  entry.catalogRevision = 3;
+  entry.externalDefinition = {
+    ...base, id: entry.exerciseId, name: "Планка", familyId: "hold", catalogRevision: 3,
+    custom: { familyId: "hold", declaredZones: ["core"] },
+    primary: ["core"], secondary: ["triceps"], muscles: [],
+    recording: { ...base.recording, type: "duration", e1rmEligible: false },
+  };
+  entry.sets = entry.sets.map(s => ({ ...s, durationSeconds: 30 }));
+  return w;
+}
+
+test("timed sets keep recorded volume but never turn a stale RIR into effort, failure or a one-rep max", () => {
+  const w = timedHolds();
+  const options = { now: new Date(`${w.date}T12:00:00Z`), timeZone: "UTC" };
+  const entry = w.exercises[0];
+  entry.sets.push({ ...entry.sets[0], id: "warm", warmup: true }, { ...entry.sets[0], id: "todo", done: false });
+  const before = structuredClone(w);
+  const profile = BiomechanicsEngine.setProfile(entry, entry.sets[0]);
+  assert.deepEqual([profile.repZone, profile.stimulus, profile.fatigueCost, profile.sfr, profile.rirAdjustedE1rm], [null, null, null, null, null]);
+  assert.equal(profile.isHard || profile.isFailure || profile.isJunk, false);
+  assert.equal(new AnalyticsFacts([w], { ...options, maxRir: 3 }).sets().length, 0);
+  const bio = BiomechanicsEngine.analyzeWeek([w], w.date, options);
+  assert.deepEqual([bio.workingSets, bio.timedSets, bio.knownRirSets, bio.unknownRirSets], [7, 7, 0, 7]);
+  assert.deepEqual(bio.repZones, { strength: 0, hypertrophy: 0, endurance: 0 });
+  assert.deepEqual(bio.rirBands, { high: 0, moderate: 0, light: 0, unknown: 7 });
+  assert.deepEqual([bio.hardSets, bio.failureSets, bio.junkSets, bio.signals.length], [0, 0, 0, 0]);
+  assert.deepEqual([bio.effectiveSetsTotal, bio.avgRir, bio.avgSfr], [null, null, null]);
+  const volume = VolumeLandmarksCalculator.assessWeek([w], w.date, options);
+  for (const [muscle, sets] of [["core", 7], ["triceps", 3.5]] as const) {
+    const zone = bio.zones.find(z => z.muscle === muscle)!;
+    assert.deepEqual([zone.timedSets, zone.knownRirSets, zone.unknownRirSets, zone.avgRir, zone.effectiveSets], [7, 0, 7, null, null]);
+    const assessed = volume.assessments.find(a => a.muscle === muscle)!;
+    assert.deepEqual([assessed.actualSets, assessed.knownHardSets], [sets, 0]);
+  }
+  assert.deepEqual(w, before);
+});
+
+test("timed rows neither dilute effort signals nor mask missing RIR in repetition sets", () => {
+  const w = timedHolds();
+  const bench = makeDone("bench", w.date, [0, 0, 0, 0, null].map(rir => ({ weight: 70, reps: 8, rir })));
+  const options = { now: new Date(`${w.date}T12:00:00Z`), timeZone: "UTC" };
+  const reps = BiomechanicsEngine.analyzeWeek([bench], w.date, options);
+  const mixed = BiomechanicsEngine.analyzeWeek([w, bench], w.date, options);
+  assert.deepEqual([mixed.workingSets, mixed.timedSets, mixed.knownRirSets, mixed.unknownRirSets], [12, 7, 4, 8]);
+  assert.deepEqual([mixed.effectiveSetsTotal, mixed.avgSfr, mixed.avgRir], [reps.effectiveSetsTotal, reps.avgSfr, reps.avgRir]);
+  assert.equal(mixed.failureSets, 4);
+  assert.match(mixed.signals.find(s => s.id === "high-failure-ratio")!.detail, /Без RIR: 1\./);
+});
+
+test("a saved duration still prevents a phantom single when the recording type is missing", () => {
+  const w = makeDone("bench", "2026-11-11", [{ weight: 70, reps: 1, rir: 0 }]);
+  const entry = w.exercises[0];
+  assert.equal(BiomechanicsEngine.setProfile(entry, entry.sets[0]).rirAdjustedE1rm, 70);
+  const withSeconds = { ...entry.sets[0], durationSeconds: 30 };
+  const timed = BiomechanicsEngine.setProfile(entry, withSeconds);
+  assert.deepEqual([timed.repZone, timed.rirAdjustedE1rm, timed.stimulus, timed.isFailure], [null, null, null, false]);
+  const bench = exerciseById("bench")!;
+  const explicitReps = BiomechanicsEngine.setProfile(entry, withSeconds, {
+    ...bench, recording: { ...bench.recording, type: "reps" },
+  });
+  assert.deepEqual([explicitReps.repZone, explicitReps.rirAdjustedE1rm, explicitReps.isFailure], ["strength", 70, true]);
 });
 
 test("David Laid DUP updates wave-aux reps across weeks, excludes partial ROM from 1RM estimate, and audits axial load", () => {

@@ -5,6 +5,9 @@ export type RestAction = {
   workoutId: string;
   until: number;
   previousUntil?: number;
+  startedAt?: number;
+  sourceSetId?: string;
+  previousDeadlines?: number[];
   exerciseId?: string;
   setId?: string;
 };

@@ -11,6 +11,12 @@ export class ImportChunks {
   static readonly maxVariants = 30;
   static readonly maxBytes = 300_000;
   static readonly maxParts = 60;
+  // Native backups may span many years. Each request still obeys the same
+  // D1 parameter/body budget, even in the worst case (one session per part).
+  static readonly maxNativeWorkouts = 4096;
+  static readonly maxNativeParts = ImportChunks.maxNativeWorkouts;
+  static readonly maxNativeBytes = 32 * 1024 * 1024;
+  static readonly maxCsvBytes = 10 * 1024 * 1024;
 
   private static variants(workout: ImportedWorkout) {
     const variants = new Set<string>(), personal = new Set<string>();

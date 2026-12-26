@@ -152,17 +152,19 @@ export function makeWorkout(
   history: Workout[] = [],
   timeZone = browserTimeZone(),
   blank = false,
+  startedAt = new Date(),
 ): Workout {
+  const date = localDate(startedAt, timeZone);
   return {
     id: crypto.randomUUID(),
     name: "Новая тренировка",
-    date: localDate(new Date(), timeZone),
+    date,
     duration: 0,
     notes: "",
-    exercises: ids.map((id) => makeExerciseEntry(id, history, localDate(new Date(), timeZone), timeZone, blank)),
+    exercises: ids.map((id) => makeExerciseEntry(id, history, date, timeZone, blank)),
     revision: 0,
     timeZone,
-    createdAt: new Date().toISOString(),
+    createdAt: startedAt.toISOString(),
     analysisVersion: 2,
   };
 }

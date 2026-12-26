@@ -25,8 +25,8 @@ function session(
   return w;
 }
 
-test("SmartCoach detects overload (high ACWR, >20 sets/muscle, failure overload) accurately", () => {
-  // Baseline: 1 light session per week in prior 3 weeks (6 sets/wk), then massive 30-set failure spike this week
+test("whole-journal increase and crossing a muscle reference are two separate observations", () => {
+  // Baseline: 1 light session per week in prior 3 weeks (6 sets/wk), then 24 sets at RIR 0 this week
   const workouts: Workout[] = [
     session("w-old-1", "2026-11-01", "bench", Array.from({ length: 6 }, () => ({ weight: 80, reps: 8, rir: 2 }))),
     session("w-old-2", "2026-11-08", "bench", Array.from({ length: 6 }, () => ({ weight: 80, reps: 8, rir: 2 }))),
@@ -36,16 +36,16 @@ test("SmartCoach detects overload (high ACWR, >20 sets/muscle, failure overload)
   ];
 
   const report = SmartCoach.analyze(workouts, [], "2026-11-22", "UTC", new Date("2026-11-22T12:00:00Z"));
-  assert.equal(report.status, "overloaded");
-  assert.ok(report.acwr !== null && report.acwr > 1.45);
-  assert.ok(report.overloadedMuscles.some((m) => m.muscle === "chest" && m.sets === 24));
-  assert.ok(report.insights.some((i) => i.id === "acwr-overload"));
-  assert.ok(report.insights.some((i) => i.id === "muscle-overload"));
+  assert.equal(report.volume.overall.weeklyBaseline, 6);
+  assert.equal(report.volume.overall.deltaPct, 300);
+  assert.ok(report.aboveReferenceMuscles.some((m) => m.muscle === "chest" && m.sets === 24));
+  assert.equal(report.insights.find((i) => i.id === "habitual-volume")?.severity, "info");
+  assert.equal(report.insights.find((i) => i.id === "muscle-reference")?.severity, "info");
   assert.ok(report.insights.some((i) => i.id === "coach-failure"));
-  assert.equal(report.nextSession.recommendedRir, "RIR 3–4");
+  assert.equal(report.performanceDrops.length, 0); // a higher weight is not a comparable decline
 });
 
-test("SmartCoach detects underload when weekly volume drops sharply below chronic baseline", () => {
+test("less recorded work than previous weeks does not diagnose insufficient stimulus", () => {
   const workouts: Workout[] = [
     session("u-1", "2026-10-28", "squat", Array.from({ length: 14 }, () => ({ weight: 100, reps: 6, rir: 2 }))),
     session("u-2", "2026-11-04", "squat", Array.from({ length: 14 }, () => ({ weight: 100, reps: 6, rir: 2 }))),
@@ -54,9 +54,10 @@ test("SmartCoach detects underload when weekly volume drops sharply below chroni
   ];
 
   const report = SmartCoach.analyze(workouts, [], "2026-11-22", "UTC", new Date("2026-11-22T12:00:00Z"));
-  assert.equal(report.status, "underloaded");
-  assert.ok(report.acwr !== null && report.acwr < 0.7);
-  assert.ok(report.insights.some((i) => i.id === "acwr-underload"));
+  assert.equal(report.volume.overall.weeklyBaseline, 14);
+  assert.equal(report.volume.overall.deltaPct, -71.4);
+  assert.equal(report.volume.overall.direction, "below");
+  assert.equal(report.insights.find((i) => i.id === "habitual-volume")?.severity, "info");
 });
 
 test("SmartCoach detects rising strength trend and audits active David Laid DUP cycle", () => {
@@ -78,13 +79,39 @@ test("SmartCoach detects rising strength trend and audits active David Laid DUP 
   assert.ok(report.liftTrends.some((t) => t.exerciseId === "bench" && t.status === "rising"));
   assert.ok(report.insights.some((i) => i.id === "strength-rising"));
   assert.ok(report.laidAudit !== null);
-  assert.ok(report.score >= 60);
+  assert.equal(report.performanceDrops.length, 0);
+});
+
+const observed = (date: string, rir: number | null, reps = 8, weight = 80) =>
+  session(date, date, "bench", [{ weight, reps, rir }]);
+const reportOf = (list: Workout[]) => SmartCoach.analyze(list, [], "2026-11-22", "UTC", new Date("2026-11-22T12:00:00Z"));
+
+test("a repeated observation needs two consecutive comparable sessions, not one volume threshold", () => {
+  const base = observed("2026-11-09", 3);
+  const first = observed("2026-11-18", 2);
+  const second = observed("2026-11-21", 1);
+  assert.equal(reportOf([base, first]).performanceDrops.length, 0);
+  const report = reportOf([second, base, first]);
+  assert.equal(report.performanceDrops.length, 1);
+  assert.equal(report.performanceDrops[0].reason, "less_reserve");
+  assert.deepEqual(report.performanceDrops[0].dates, [base.date, first.date, second.date]);
+  assert.ok(report.performanceDrops[0].muscles.includes("chest"));
+  assert.ok(!report.aboveReferenceMuscles.some(r => r.muscle === "chest"));
+  assert.equal(reportOf([observed(base.date, 1), first, observed(second.date, 3)]).performanceDrops.length, 0);
+  assert.equal(reportOf([base, observed(first.date, null), second]).performanceDrops.length, 0);
+  assert.equal(reportOf([base, observed(first.date, 2, 8, 100), second]).performanceDrops.length, 0);
+  const different = observed(first.date, 2);
+  different.exercises[0].sets[0].execution = { rom: "lengthened_partial" };
+  assert.equal(reportOf([base, different, second]).performanceDrops.length, 0);
+  const deliberate = observed(first.date, 4, 6);
+  assert.equal(reportOf([base, deliberate, observed(second.date, 4, 4)]).performanceDrops.length, 0);
+  assert.equal(reportOf([base, observed(first.date, 3, 7), observed(second.date, 3, 6)]).performanceDrops[0]?.reason, "fewer_reps");
 });
 
 test("SmartCoach handles empty history cleanly without NaN or fake scores", () => {
   const report = SmartCoach.analyze([], [], "2026-11-22", "UTC", new Date("2026-11-22T12:00:00Z"));
   assert.equal(report.status, "no_data");
-  assert.equal(report.score, 0);
+  assert.equal("score" in report, false);
   assert.equal(report.acwr, null);
   assert.equal(report.insights.length, 0);
 });

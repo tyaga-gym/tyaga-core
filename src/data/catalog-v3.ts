@@ -461,6 +461,23 @@ export const CATALOG_V3: Exercise[] = [
       "Исследование положения плеча проверено по метаданным; его протокол и настройки блока не переносятся на этот вариант. Доля головок трёхглавой записью не измеряется.",
   }),
   entry({
+    id: "french-press-cable",
+    name: "Французский жим в блоке",
+    nameEn: "Cable French press",
+    familyId: "elbow-extension",
+    equipment: "gym",
+    recording: machine,
+    variant:
+      "Стоя спиной к нижнему блоку, разгибание рук из-за головы с прямой рукоятью. Записывай вес на стеке один раз за обе руки.",
+    jointActions: ["Разгибание локтя"],
+    primary: ["triceps-brachii"],
+    stabilizer: ["rectus-abdominis", "erector-spinae"],
+    evidence: ["overhead-triceps"],
+    tip: "Держи плечи у головы, разгибай локти без раскачки корпуса. Опускай рукоять подконтрольно.",
+    limitations:
+      "Нагрузка на рукояти зависит от устройства блока. Сравнивай вес на одном тренажёре с той же высотой крепления, а не с весом EZ-штанги.",
+  }),
+  entry({
     id: "extension-v-pushdown",
     name: "Разгибания на верхнем блоке с V-рукоятью",
     nameEn: "V-bar triceps pushdown",
@@ -641,7 +658,26 @@ export const CATALOG_V3: Exercise[] = [
     evidence: ["anatomy-back"],
     tip: "Поднимайся до прямой линии, без прогиба. Если поясница «клюёт», сократи амплитуду.",
     limitations:
-      "Запись идёт как упражнение с весом тела: добавленный блин в вес не попадает и требует отдельной заметки. Сколько работы даёт разгибание в тазобедренном суставе против разгибания позвоночника, записью не различается.",
+      "Здесь учитываются только повторы без груза. Для работы с блином или гантелью выбери «Гиперэкстензия с весом».",
+  }),
+  entry({
+    id: "back-extension-weighted",
+    name: "Гиперэкстензия с весом",
+    nameEn: "Weighted back extension",
+    familyId: "spinal-extension",
+    equipment: "gym",
+    recording: added,
+    variant:
+      "На скамье под 45°, блин или гантель у груди. Вводи только вес отягощения, без массы тела.",
+    jointActions: ["Разгибание позвоночника", "Разгибание бедра"],
+    primary: ["erector-spinae"],
+    assistant: ["gluteus-maximus", ...hamstrings],
+    stabilizer: ["obliques"],
+    moderate: ["gluteus-maximus", ...hamstrings],
+    evidence: ["anatomy-back"],
+    tip: "Прижми груз к груди. Поднимай корпус плавно до прямой линии с ногами, без переразгибания поясницы.",
+    limitations:
+      "Положение груза и угол скамьи меняют нагрузку. Для сравнения подходов сохраняй одну и ту же технику.",
   }),
   entry({
     id: "calf-standing-machine",

@@ -26,14 +26,19 @@ export class ExecutionIdentity {
       ...(context.length ? [context] : []),
     ]);
   }
+  static isPartialRom(entry: WorkoutExercise, set: SetEntry): boolean {
+    const rom = set.execution?.rom ?? entry.execution?.rom;
+    return rom === "shortened_partial" || rom === "lengthened_partial";
+  }
+  static readonly romLabels = {
+    full: "полная амплитуда",
+    lengthened_partial: "частичная в растянутой позиции",
+    shortened_partial: "частичная в сокращённой позиции",
+    custom: "своя амплитуда",
+  };
   static describe(entry: WorkoutExercise, set?: SetEntry) {
     const p = this.profile(entry, set);
-    const rom = {
-      full: "полная амплитуда",
-      lengthened_partial: "частичная в растянутой позиции",
-      shortened_partial: "частичная в сокращённой позиции",
-      custom: "своя амплитуда",
-    };
+    const rom = this.romLabels;
     return [
       entry.machineSnapshot?.nickname,
       (set?.performedSides ?? entry.performedSides) === "left"

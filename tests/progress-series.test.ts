@@ -135,6 +135,41 @@ test("single-session summary uses the best 1RM estimate from that session, not t
   assert.equal(summary.change, null);
 });
 
+test("Равное и неизвестное время не определяют крайние точки динамики по ID", () => {
+  const [a, b, c] = [60, 80, 90].map((weight, i) => {
+    const w = makeWorkout(["bench"], [], "UTC");
+    w.date = i === 0 ? "2026-10-01" : "2026-10-02";
+    w.createdAt = `${w.date}T10:00:00Z`;
+    Object.assign(w.exercises[0].sets[0], { weight, reps: 1, done: true });
+    return w;
+  });
+  const entry = a.exercises[0];
+  const read = () => ProgressSeries.summary(entry, ProgressSeries.strength([b, c, a], progressKey(entry), { now: new Date("2026-10-03T12:00Z") }));
+  assert.equal(read().best, 90);
+  assert.equal(read().lastSessionE1rm, null);
+  assert.equal(read().change, null);
+  delete c.createdAt;
+  assert.equal(read().change, null);
+  c.createdAt = "2026-10-02T11:00:00+04:00";
+  assert.equal(read().change, 20);
+  assert.equal(read().lastSessionE1rm, 80);
+  a.date = b.date;
+  a.createdAt = c.createdAt;
+  assert.equal(read().change, null);
+  assert.equal(read().lastSessionE1rm, 80);
+});
+
+test("Рекорды графика сравниваются только с более ранними результатами", () => {
+  const points = ["", "09", "09", "10", ""].map((hour, i) => ({
+    date: i === 4 ? "2026-10-02" : "2026-10-01",
+    createdAt: hour ? `2026-10-01T${hour}:00:00Z` : undefined,
+    value: [100, 50, 80, 90, 110][i],
+  }));
+  assert.deepEqual(ProgressSeries.previousBests(points), [null, null, null, 80, 100]);
+  assert.deepEqual(ProgressSeries.previousBests(points, true), [null, null, null, 50, 50]);
+  assert.deepEqual(ProgressSeries.previousBests([...points, { ...points[4], value: 120 }]), [null, null, null, 80, 100, 100]);
+});
+
 test("no previous volume is not reported as a 100 percent gain", () => {
   const w = makeWorkout(["bench"], [], "UTC");
   w.exercises[0].sets[0].done = true;

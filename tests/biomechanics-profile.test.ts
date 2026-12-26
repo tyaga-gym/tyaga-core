@@ -26,11 +26,40 @@ test("BiomechanicsProfileStore persists longLevers and calculates 1.4-1.5x bench
   const benchCue = BiomechanicsProfileStore.techniqueCue(exerciseById("bench"), saved);
   assert.ok(benchCue && benchCue.includes("56–60 см"));
 
-  const squatCue = BiomechanicsProfileStore.techniqueCue(exerciseById("squat"), saved);
-  assert.ok(squatCue && squatCue.includes("25°"));
-
   // Off by default -> null
   assert.equal(BiomechanicsProfileStore.techniqueCue(exerciseById("bench"), DEFAULT_BIOMECHANICS_PROFILE), null);
+});
+
+test("Подсказки зависят от варианта и опоры, а не от одного признака длинных конечностей", () => {
+  const profile = { longLevers: true, biacromialCm: 40 };
+  const cue = (id: string) => {
+    const exercise = exerciseById(id);
+    assert.ok(exercise, id);
+    const text = BiomechanicsProfileStore.techniqueCue(exercise, profile);
+    assert.ok(text, id);
+    assert.doesNotMatch(text, /60 см|глубоком растяжении|0,5 с|25°/);
+    return text;
+  };
+  assert.match(cue("squat"), /стоп.*колени/i);
+  assert.match(cue("deadlift-bar"), /середин.*стоп/);
+  assert.doesNotMatch(cue("deadlift-bar"), /сумо|трэп|разгрузк/);
+  assert.match(cue("rdl"), /слегка согнут/);
+  assert.match(cue("db-rdl"), /гантел/i);
+  assert.match(cue("deadlift-stiff"), /почти прям/);
+  assert.match(cue("legpress"), /таз.*спинк/);
+  assert.match(cue("legcurl-seated"), /ось.*колен/);
+  assert.match(cue("legcurl-prone"), /таз.*опор/);
+  assert.match(cue("dip-weighted"), /не провисай/i);
+  assert.match(cue("flat-db-press"), /гантел/i);
+  assert.match(cue("incline-db"), /наклон/i);
+  for (const id of ["row-chest-supported", "hammer-row-machine"]) assert.match(cue(id), /грудь.*опор/);
+  for (const id of ["row-bent-bar", "row-yates", "t-bar-row", "landmine-row"]) {
+    assert.match(cue(id), /наклон/);
+    assert.doesNotMatch(cue(id), /упор|подушк|перед ногами/);
+  }
+  assert.match(cue("db-row"), /свободной рукой/);
+  assert.match(cue("meadows-row"), /не разворачивай/i);
+  assert.match(cue("row"), /раскач/);
 });
 
 test("BodyweightTracker.getNeatVerdict detects NEAT plateau, optimal lean bulk, and too-fast gain", () => {

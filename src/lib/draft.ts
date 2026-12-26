@@ -9,6 +9,9 @@ import {
   type Workout,
   type WorkoutExercise,
 } from "./model";
+type SetLocation = { exerciseId: string; setId: string };
+export type ExerciseNoteDraft = SetLocation & { machineInstanceId?: string; value: string };
+export type DraftRestRecommendation = { seconds: number; label: string; reason?: string };
 export type Draft = {
   removals?: WorkoutRemoval[];
   manualSetEdits?: import("../domain/ManualSetEdits").ManualSetEdit[];
@@ -20,7 +23,19 @@ export type Draft = {
   clock: { elapsedMs: number; runningSince: number | null };
   activity?: ClockActivity;
   idleReview?: boolean;
-  restFocus?: { exerciseId: string; setId: string };
+  /** Opt-in within this workout only. An absent key never repeats effort. */
+  repeatRir?: boolean;
+  effortFloor?: number;
+  restSourceSetId?: string;
+  /** Последняя галочка обычной тренировки. Не меняется при продлении или остановке таймера. */
+  lastSetEnd?: { setId: string; at: number };
+  /** Original recommendation for this set, independent of later +/- time edits. */
+  restRecommendation?: DraftRestRecommendation;
+  restFocus?: SetLocation;
+  /** Last edit in this draft; independent of a notification's next-set destination. */
+  resumeSet?: SetLocation & { note?: true };
+  /** Not a saved exercise preference and never part of a submitted workout. */
+  exerciseNote?: ExerciseNoteDraft;
   restUntil: number | null;
   pausedRest: number | null;
   manualDuration: boolean;
@@ -130,6 +145,8 @@ export function parseDraft(text: string | null, mode: "restore" | "handoff" = "r
       } : e),
     );
     const exercisesChanged = normalizedExercises.some((e, i) => e !== d.workout.exercises[i]);
+    const rest = WorkoutRestTimer.normalize(d.restUntil, d.pausedRest);
+    const hasRest = rest.restUntil !== null || rest.pausedRest !== null;
     const parsed: Draft = {
       ...d,
       ...(exercisesChanged ? { workout: { ...d.workout, exercises: normalizedExercises } } : {}),
@@ -150,19 +167,33 @@ export function parseDraft(text: string | null, mode: "restore" | "handoff" = "r
         elapsedMs: clockValid ? d.clock.elapsedMs : 0,
         runningSince: clockValid && Number.isFinite(d.clock.runningSince) ? d.clock.runningSince : null,
       },
+      repeatRir: d.repeatRir === true ? true : undefined,
+      effortFloor: typeof d.effortFloor === "number" && d.effortFloor >= 0 && d.effortFloor <= 10 ? d.effortFloor : undefined,
+      lastSetEnd: Number.isSafeInteger(d.lastSetEnd?.at) && d.lastSetEnd.at >= d.startedAt && d.lastSetEnd.at <= now &&
+        normalizedExercises.some(e => e.sets.some(s => s.id === d.lastSetEnd.setId && s.done && !s.warmup))
+        ? { setId: d.lastSetEnd.setId, at: d.lastSetEnd.at } : undefined,
+      restSourceSetId: hasRest && typeof d.restSourceSetId === "string" && d.restSourceSetId.length <= 80 ? d.restSourceSetId : undefined,
       restFocus:
-        d.restFocus &&
+        hasRest && d.restFocus &&
         typeof d.restFocus.exerciseId === "string" &&
         typeof d.restFocus.setId === "string"
           ? { exerciseId: d.restFocus.exerciseId, setId: d.restFocus.setId }
           : undefined,
-      ...WorkoutRestTimer.normalize(d.restUntil, d.pausedRest),
+      ...rest,
       manualDuration: d.editing || !!d.manualDuration,
       retro: d.retro === true ? true : undefined,
       owner: typeof d.owner === "string" && d.owner.length <= 80 ? d.owner : undefined,
       claim: Number.isFinite(d.claim) ? d.claim : undefined,
       restored: mode === "restore" || d.restored === true ? true : undefined,
     };
+    if (d.restRecommendation !== undefined) {
+      // The editor starts rest just before recording the checkmark; only a saved draft must already contain it.
+      const source = parsed.restSourceSetId;
+      const hint = source && normalizedExercises.some(e => e.sets.some(s => s.id === source && s.done))
+        ? WorkoutRestTimer.normalizeRecommendation(d.restRecommendation) : undefined;
+      if (hint) parsed.restRecommendation = hint;
+      else delete parsed.restRecommendation;
+    }
     if (parsed.idleReview || (mode === "restore" && WorkoutIdleClock.due(parsed, now))) return WorkoutIdleClock.pause(parsed);
     if (mode === "restore") {
       if (parsed.activity && parsed.clock.runningSince === null && d.restored === false) parsed.restored = false;

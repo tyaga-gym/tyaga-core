@@ -1,4 +1,5 @@
 import { localDate } from "../lib/calendar";
+import type { Workout } from "../lib/types";
 import { DateText } from "./DateText";
 
 /** Что нужно знать о черновике, чтобы понять, пишется ли тренировка задним числом. */
@@ -42,6 +43,21 @@ export class BackdatedWorkout {
 
   /** Для записи задним числом счётчик «от сейчас» не идёт: берётся указанная длительность. */
   static manualDuration(draft: BackdatedDraft, fallbackZone: string | undefined, now = new Date()) {
-    return draft.manualDuration || this.isBackdated(draft, fallbackZone, now);
+    return draft.manualDuration || !!draft.retro || this.isBackdated(draft, fallbackZone, now);
+  }
+
+  /** До первой отметки показываем оценку плана, затем считаем только выполненные подходы. */
+  static estimateMinutes(workout: Workout): number {
+    const sets = workout.exercises.flatMap((entry) => entry.sets);
+    const done = sets.filter((set) => set.done);
+    const sample = done.length ? done : sets;
+    const minutes = sample.reduce((sum, set) => sum + (set.warmup ? 1.5 : 3), 0);
+    return Math.max(10, Math.min(1440, Math.round(minutes)));
+  }
+
+  static durationText(draft: { editing?: boolean; workout: Workout }) {
+    return draft.editing || draft.workout.duration
+      ? `${draft.workout.duration} мин`
+      : `≈ ${this.estimateMinutes(draft.workout)} мин`;
   }
 }

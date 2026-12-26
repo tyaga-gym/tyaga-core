@@ -170,7 +170,7 @@ export class ProgressionEngine {
         if (input.loadMode === "added_bodyweight") {
           const firstAdded =
             input.stepOverrideKg !== undefined
-              ? Math.round(step * 100) / 100
+              ? Math.round(step * 1000) / 1000
               : roundToEquipment(step, input.loadMode, inv, "ceil");
           return {
             setIndex,

@@ -7,6 +7,7 @@ import { DeloadPlan, type DeloadPlanRecord } from "./DeloadPlan";
 import { ExerciseNotesStore } from "./ExerciseNotesStore";
 import { GymInventoryStore, type GymInventory } from "./GymInventory";
 import { JointPainStore, type JointPainLog } from "./JointGuardEngine";
+import { SeriesGoals, type SeriesGoal } from "./SeriesGoals";
 import type { BiologicalSex } from "./StrengthForecast";
 import type { BigLiftId } from "./StrengthTotal";
 import {
@@ -46,6 +47,7 @@ export interface UserPreferencesPayload {
   supplements: SupplementsState;
   dotsSex: BiologicalSex;
   liftTargets: Partial<Record<BigLiftId, number>>;
+  seriesGoals?: SeriesGoal[];
   longLevers: boolean;
   biacromialCm: number | null;
   avoidExercises: AvoidedExercise[];
@@ -263,6 +265,7 @@ export class UserPreferences {
       supplements: { version: 1, stack, logs },
       dotsSex,
       liftTargets,
+      ...(Array.isArray(v.seriesGoals) ? { seriesGoals: SeriesGoals.normalize(v.seriesGoals) } : {}),
       longLevers: v.longLevers === true,
       biacromialCm,
       avoidExercises: [...avoidById.values()],
@@ -314,6 +317,7 @@ export class UserPreferences {
       supplements,
       dotsSex,
       liftTargets,
+      seriesGoals: SeriesGoals.read(accountId, storage),
       longLevers: bio.longLevers,
       biacromialCm: bio.biacromialCm,
       avoidExercises,
@@ -341,6 +345,7 @@ export class UserPreferences {
       try {
         storage.setItem(`${SEX_STORAGE_KEY}:${accountId}`, clean.dotsSex);
         storage.setItem(`${TARGETS_STORAGE_KEY}:${accountId}`, JSON.stringify(clean.liftTargets));
+        if (clean.seriesGoals !== undefined) storage.setItem(SeriesGoals.key(accountId), JSON.stringify(clean.seriesGoals));
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("tyaga:preferences-change"));
         }
@@ -425,6 +430,18 @@ export class UserPreferences {
           settingsChanged = true;
         }
       }
+    }
+
+    const goals = new Map(cur.seriesGoals?.map(goal => [goal.context, goal]));
+    for (const goal of inc.seriesGoals ?? []) {
+      const existing = goals.get(goal.context);
+      if (existing) {
+        if (existing.load === goal.load && existing.count === goal.count && existing.reps === goal.reps) continue;
+        conflicts++;
+        if (!replace) continue;
+      }
+      goals.set(goal.context, goal);
+      settingsChanged = true;
     }
 
     let gymInventory = cur.gymInventory;
@@ -527,6 +544,7 @@ export class UserPreferences {
         supplements: { version: 1, stack: mergedStack, logs: mergedLogs },
         dotsSex,
         liftTargets: mergedTargets,
+        ...(cur.seriesGoals || inc.seriesGoals ? { seriesGoals: SeriesGoals.normalize([...goals.values()]) } : {}),
         longLevers,
         biacromialCm,
         avoidExercises: [...avoidMap.values()].slice(-60),

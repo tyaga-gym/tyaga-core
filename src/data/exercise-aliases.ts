@@ -180,6 +180,15 @@ export const EXERCISE_ALIASES: Record<string, string[]> = {
     "Разгибания над головой",
     "Overhead cable extension",
   ],
+  "french-press-cable": [
+    "Французский жим на блоке",
+    "Французский жим в кроссовере",
+    "Французский жим с нижнего блока",
+    "Разгибание рук из-за головы с нижнего блока",
+    "Трицепс на нижнем блоке",
+    "French press (cable)",
+    "Low cable overhead triceps extension",
+  ],
   "extension-v-pushdown": [
     "Трицепс с V-рукоятью",
     "Разгибания с V-рукоятью",
@@ -228,6 +237,16 @@ export const EXERCISE_ALIASES: Record<string, string[]> = {
     "Разгибание спины",
     "Hyperextension",
     "Back extension",
+  ],
+  "back-extension-weighted": [
+    "Гиперэкстензия с блином",
+    "Гиперэкстензия с гантелью",
+    "Гиперэкстензия с отягощением",
+    "Гиперэкстензия с дополнительным весом",
+    "Гипер с весом",
+    "Разгибание спины с весом",
+    "Weighted hyperextension",
+    "Back extension (weighted)",
   ],
   "deadlift-bar": [
     "Становая тяга",

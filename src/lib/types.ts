@@ -251,6 +251,7 @@ export type Settings = {
   revision?: number;
   /** Безопасный подростковый режим (до 18 лет): отключает авто-синглы 95–97,5% и автоэскалацию 1ПМ. */
   minorMode?: boolean;
+  volumeReferences?: import("../domain/VolumeReferences").VolumeReferenceOverrides;
 };
 export type MuscleLoad = {
   id: Muscle;

@@ -30,7 +30,7 @@ export class TrainingVolume {
     const totals = this.aggregate(sets, sessions);
     return { ...totals, sessions, count: sets.length };
   }
-  private static aggregate(sets: SetFact[], sessions?: Map<string, SessionVolume>) {
+  static aggregate(sets: readonly SetFact[], sessions?: Map<string, SessionVolume>) {
     let total = 0,
       omittedSets = 0,
       unknownWeightRuleSets = 0;
@@ -71,12 +71,10 @@ export class TrainingVolume {
   }
   static e1rm(set: SetEntry, entry: WorkoutExercise) {
     const spec = exerciseForEntry(entry)?.recording;
-    const rom = set.execution?.rom ?? entry.execution?.rom;
     if (
       !spec?.e1rmEligible ||
       spec.type === "duration" ||
-      rom === "shortened_partial" ||
-      rom === "lengthened_partial" ||
+      ExecutionIdentity.isPartialRom(entry, set) ||
       !AnalyticsFacts.validSet(set, entry) ||
       !set.done ||
       set.warmup ||
