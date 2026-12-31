@@ -1,4 +1,5 @@
 import { ALL_HYPERTROPHY_REGIONS, EXERCISE_PROFILES_V3, type HypertrophyRegionId, type RegionContribution } from "./BiomechanicsCatalogV3";
+import { limitedDepth, lowerFocus, lowerKind, lowerStretch } from "./LowerBodyTechnique";
 import { ExecutionIdentity } from "./ExecutionIdentity";
 import { ROW_GRIPS, hasCatalogGeometry, pressBias, recordedTechnique, type Technique } from "./SetTechnique";
 import { exerciseById, exerciseForEntry } from "../lib/catalog";
@@ -48,14 +49,29 @@ export interface RegionVolume {
   readonly sources: readonly RegionSource[];
 }
 
+/** Вес в модели аудита, не количество физических подходов. */
+export function setExecutionWeight(entry: WorkoutExercise, set: SetEntry): number {
+  const side = set.performedSides ?? entry.performedSides;
+  const sideWeight = side === "left" || side === "right" ? 0.5 : 1;
+  return sideWeight * (ExecutionIdentity.profile(entry, set)?.rom === "shortened_partial" ? 0.65 : 1);
+}
+
 // Меняем только положение акцента. Сгибатели локтя и разгибатели спины остаются у своего варианта тяги.
-function regionsFor(item: WeeklyExerciseVolume): readonly RegionContribution[] {
+export function regionsFor(item: WeeklyExerciseVolume): readonly RegionContribution[] {
+  if (item.unreviewed || !Object.hasOwn(EXERCISE_PROFILES_V3, item.exerciseId)) return [];
   const base = EXERCISE_PROFILES_V3[item.exerciseId].regions;
   const bias = pressBias(item.technique?.benchAngle);
   const path = item.technique?.elbowPath;
-  if (!bias && !path) return base;
+  const focus = lowerFocus(item.exerciseId, item.technique);
+  if (!bias && !path && !focus) return base;
   const roles = new Map(base.map(r => [r.region, r.weight]));
-  if (bias) {
+  if (focus) {
+    for (const region of Object.keys(focus) as HypertrophyRegionId[]) {
+      const weight = focus[region];
+      if (region === "calves_gastroc" && weight === 0.5) roles.delete(region);
+      else if (weight) roles.set(region, weight);
+    }
+  } else if (bias) {
     roles.set("chest_upper", bias === "incline" ? 1 : 0.5);
     if (bias === "steep") roles.delete("chest_mid_lower");
     else roles.set("chest_mid_lower", bias === "flat" ? 1 : 0.5);
@@ -84,20 +100,22 @@ export function regionalVolume(entries: readonly WeeklyExerciseVolume[]) {
     }
     workingSets += count;
     setsByExercise.set(exerciseId, (setsByExercise.get(exerciseId) ?? 0) + sets);
+    const technique = (item.technique || grip) ? recordedTechnique(exerciseById(exerciseId), { ...item.technique, grip }) : undefined;
     const profile = EXERCISE_PROFILES_V3[exerciseId];
     if (stretch === "unknown") unratedStretchSets += count;
     else {
       ratedUnits += sets;
-      if (stretch === "lengthened") stretchUnits += sets;
+      if (stretch === "lengthened" && !limitedDepth(technique)) stretchUnits += sets;
       else if (!stretch) {
-        if (profile.stretchScore === 3) stretchUnits += sets;
+        // Для ног балл длины не зависит от того, где у тренажёра максимум сопротивления.
+        if (lowerKind(exerciseId)) stretchUnits += sets * lowerStretch(technique, profile.stretchScore);
+        else if (profile.stretchScore === 3) stretchUnits += sets;
         else if (profile.stretchScore === 2 && profile.resistanceProfile === "lengthened") stretchUnits += sets * 0.5;
       }
     }
-    const technique = (item.technique || grip) ? recordedTechnique(exerciseById(exerciseId), { ...item.technique, grip }) : undefined;
     const legacy = exerciseId === "row-chest-supported" && (grip === ROW_GRIPS.close || grip === ROW_GRIPS.wide) ? grip : undefined;
     if (technique) variantIds.add(exerciseId);
-    const key = JSON.stringify([exerciseId, legacy, technique?.benchAngle, technique?.elbowPath, technique?.torsoAngle]);
+    const key = JSON.stringify([exerciseId, legacy, technique]);
     const previous = rows.get(key);
     rows.set(key, { exerciseId, grip: legacy, technique, sets: (previous?.sets ?? 0) + sets, workingSets: (previous?.workingSets ?? 0) + count });
   }

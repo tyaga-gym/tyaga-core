@@ -71,7 +71,7 @@ export class LockScreenWorkout {
   private static step(p: WorkoutSetPosition, restSeconds: number, v2: boolean): LockScreenStep | null {
     const { entry, set } = p;
     const exercise = exerciseForEntry(entry);
-    if (!exercise?.recording || !idValid(entry.exerciseId) || !idValid(set.id) || !Number.isInteger(restSeconds) ||
+    if (set.droppedBy || !exercise?.recording || !idValid(entry.exerciseId) || !idValid(set.id) || !Number.isInteger(restSeconds) ||
         restSeconds < 1 || restSeconds > 600 || !AnalyticsFacts.validSet(set, entry) || SetCompleteness.missing(exercise, set)) return null;
     const spec = exercise.recording;
     const { loadMode } = spec;
@@ -115,7 +115,7 @@ export class LockScreenWorkout {
     const exercises = draft.workout.exercises.map((e) => ({ ...e, sets: e.sets.map((s) => ({ ...s })) }));
     const flow = new WorkoutFlow(exercises);
     if (new Set(flow.positions.map((p) => p.set.id)).size !== flow.positions.length) return null;
-    const pending = flow.positions.filter((p) => !p.set.done);
+    const pending = flow.positions.filter((p) => !p.set.done && !p.set.droppedBy);
     let position: WorkoutSetPosition | undefined = pending.find((p) => p.set.id === options.selectedSetId) ??
       pending.find((p) => p.set.id === draft.restFocus?.setId && p.entry.exerciseId === draft.restFocus.exerciseId) ?? pending[0];
     if (!position) return null;
@@ -158,8 +158,8 @@ export class LockScreenWorkout {
       if (!target || target.set.done || this.step(target, step.restSeconds, this.usesV2(draft.workout))?.signature !== step.signature) return null;
     } else {
       // The final prepared row can precede an unfilled one; focus it, not the finished set.
-      target = flow.positions.find(p => !p.set.done && p.set.id === draft.restFocus?.setId && p.entry.exerciseId === draft.restFocus.exerciseId)
-        ?? flow.positions.find(p => !p.set.done);
+      target = flow.positions.find(p => !p.set.done && !p.set.droppedBy && p.set.id === draft.restFocus?.setId && p.entry.exerciseId === draft.restFocus.exerciseId)
+        ?? flow.positions.find(p => !p.set.done && !p.set.droppedBy);
     }
     return { focus: target ? { exerciseId: target.entry.exerciseId, setId: target.set.id, id: open.id } : null };
   }
@@ -201,7 +201,8 @@ export class LockScreenWorkout {
     const { set } = p;
     // The tap records the end, not the beginning. Do not use this shortcut to adapt TM: it has no readiness check.
     const laidV2 = v2 ? LaidV2Log.normalize({ ...set.laidV2, endedAt: at, suppressed: true }) : set.laidV2;
-    const completed = { ...set, done: true, ...(v2 ? { rir: LaidV2Log.actualRir(set), laidV2 } : {}) };
+    const completed = v2 ? { ...set, done: true, rir: LaidV2Log.actualRir(set), laidV2 } :
+      WorkoutSetRest.completed(set, at, step.restSeconds);
     const workout = { ...d.workout, exercises: d.workout.exercises.map((e, ei) => ei !== p.exerciseIndex ? e : {
       ...e, sets: e.sets.map((s, si) => si !== p.setIndex ? s : completed),
     }) };

@@ -332,7 +332,18 @@ export type ExecutionProfile = {
   benchAngle?: number;
   /** Направление движения локтей к корпусу или в стороны, не угол сгибания сустава. */
   elbowPath?: "tucked" | "flared";
+  /** Разведение плеча в жиме независимо от траектории локтей в тяге. */
+  pressElbows?: "tucked" | "moderate" | "flared";
+  /** Между центрами кистей; не ширина плеч спортсмена. */
+  gripWidthCm?: number;
+  /** Внизу жима или в конце тяги. Ноль — разогнутый локоть. */
+  elbowFlexionDeg?: number;
   torsoAngle?: number;
+  squatDepth?: "above" | "parallel" | "below";
+  pressDepth?: "shallow" | "moderate" | "deep";
+  footHeight?: "low" | "mid" | "high";
+  rdlKnee?: "slight" | "bent";
+  calfKnee?: "straight" | "bent";
   startAngle?: number;
   endAngle?: number;
   tempo?: string;

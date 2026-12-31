@@ -20,6 +20,19 @@ export type WorkoutRestContext = {
 
 /** A checkmark in the editor and an Android notification start precisely the same rest. */
 export class WorkoutSetRest {
+  /** Время галочки известно точно. Интервал до неё без явного старта — не замер отдыха. */
+  static completed(set: SetEntry, at: number, plannedRestSec: number, idleOverride = false): SetEntry {
+    const start = set.laidV2?.startedAt;
+    const valid = start !== undefined && start <= at && at - start <= 600_000;
+    const log = !set.laidV2 || set.laidV2.plan ? set.laidV2 : valid ? { ...set.laidV2, endedAt: at } : undefined;
+    return { ...set, done: true, ...(set.laidV2 ? { laidV2: log } : {}), timing: {
+      startedAtMs: valid ? start : null, completedAtMs: at, estimatedWorkSec: 30, plannedRestSec,
+      localRestSec: null, systemicRestSec: null, effectiveRestSec: null, overtimeSec: 0, restRatio: null,
+      restClass: "unknown", reliability: valid ? "exact_active" : "passive_reliable", restConfidence: 1,
+      idleGapTrimmedSec: 0, userOverrodeIdleAsRest: idleOverride,
+    } };
+  }
+
   static forSet(entry: WorkoutExercise, setIndex: number, shortTransition: boolean, context: WorkoutRestContext, next?: SetEntry) {
     if (shortTransition) {
       const axial = DeloadEngine.axialLoadMultiplier(exerciseForEntry(entry)) >= 1 ||

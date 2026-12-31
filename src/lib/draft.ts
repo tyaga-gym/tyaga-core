@@ -30,6 +30,8 @@ export type Draft = {
   restSourceSetId?: string;
   /** Последняя галочка обычной тренировки. Не меняется при продлении или остановке таймера. */
   lastSetEnd?: { setId: string; at: number };
+  /** Последние назначения A → B, в том числе после остановки таймера. Только в черновике. */
+  setPauses?: { source: string; next: string; at: number; seconds: number }[];
   /** Original recommendation for this set, independent of later +/- time edits. */
   restRecommendation?: DraftRestRecommendation;
   restFocus?: SetLocation;
@@ -252,6 +254,16 @@ export function parseDraft(text: string | null, mode: "restore" | "handoff" = "r
       claim: Number.isFinite(d.claim) ? d.claim : undefined,
       restored: mode === "restore" || d.restored === true ? true : undefined,
     };
+    if (d.setPauses !== undefined) {
+      const rows = new Map(normalizedExercises.flatMap(e => e.sets.map(s => [s.id, s] as const)));
+      parsed.setPauses = Array.isArray(d.setPauses) ? d.setPauses.slice(-3).flatMap((p: NonNullable<Draft["setPauses"]>[number]) => {
+        const source = rows.get(p?.source);
+        return source?.done && !source.droppedBy && source.timing?.completedAtMs === p.at &&
+          Number.isSafeInteger(p.at) && p.at >= d.startedAt && p.at <= now && rows.has(p.next) &&
+          Number.isInteger(p.seconds) && p.seconds >= 1 && p.seconds <= 600
+          ? [{ source: p.source, next: p.next, at: p.at, seconds: p.seconds }] : [];
+      }) : undefined;
+    }
     if (d.restRecommendation !== undefined) {
       // The editor starts rest just before recording the checkmark; only a saved draft must already contain it.
       const source = parsed.restSourceSetId;

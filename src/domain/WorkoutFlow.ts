@@ -49,8 +49,9 @@ export class WorkoutFlow {
   }
 
   current(selected: string | null): WorkoutSetPosition | undefined {
-    const explicit = this.positions.find(({ set }) => set.id === selected);
-    return explicit ?? this.positions.find(({ set }) => !set.done && !set.droppedBy) ?? this.positions.at(-1);
+    const explicit = this.positions.find(({ set }) => set.id === selected && !set.droppedBy);
+    return explicit ?? this.positions.find(({ set }) => !set.done && !set.droppedBy) ??
+      this.positions.filter(({ set }) => !set.droppedBy).at(-1);
   }
 
   after(setId: string): { position: WorkoutSetPosition; wrapped: boolean; shortTransition?: true } | undefined {
@@ -80,6 +81,6 @@ export class WorkoutFlow {
 
   forExercise(exerciseIndex: number): WorkoutSetPosition | undefined {
     const group = this.groups[exerciseIndex];
-    return group?.positions.find(({ set }) => !set.done && !set.droppedBy) ?? group?.positions[0];
+    return group?.positions.find(({ set }) => !set.done && !set.droppedBy) ?? group?.positions.find(({ set }) => !set.droppedBy);
   }
 }

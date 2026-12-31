@@ -1,6 +1,5 @@
 import { TrainingCalendar } from "./TrainingCalendar";
 import { AnalyticsFacts } from "./AnalyticsFacts";
-import { ExecutionIdentity } from "./ExecutionIdentity";
 import { LaidV2Log } from "./LaidV2Log";
 import type { EnergyStatus } from "./DeloadEngine";
 import {
@@ -20,9 +19,9 @@ import {
   type JointPainLog,
 } from "./JointGuardEngine";
 import { addCalendarDays, browserTimeZone, localDate } from "../lib/calendar";
-import type { Routine, SetEntry, Workout, WorkoutExercise } from "../lib/types";
+import type { Routine, Workout } from "../lib/types";
 
-import { regionalVolume, volumeEntry, type RegionVolume, type WeeklyExerciseVolume } from "./RegionalVolume";
+import { regionalVolume, setExecutionWeight, volumeEntry, type RegionVolume, type WeeklyExerciseVolume } from "./RegionalVolume";
 export type { WeeklyExerciseVolume } from "./RegionalVolume";
 
 export interface RegionBlindSpot {
@@ -337,7 +336,7 @@ export class HypertrophyAuditEngine {
             : set.reps > 30
               ? 0.65
               : 1;
-      const effective = round2(this.setExecutionWeight(entry, set) * effortWeight);
+      const effective = round2(setExecutionWeight(entry, set) * effortWeight);
       return volumeEntry(entry, set, effective);
     });
     const suppressedCount = facts.filter((f) => f.set.laidV2?.suppressed).length;
@@ -382,7 +381,7 @@ export class HypertrophyAuditEngine {
         const planned = ex.catalogRevision == null && !ex.externalDefinition ? { ...ex, catalogRevision: 2 as const } : ex;
         for (const set of ex.sets) {
           if (!set.warmup && !set.droppedBy) {
-            const execWeight = this.setExecutionWeight(ex, set);
+            const execWeight = setExecutionWeight(ex, set);
             const effective = execWeight === 1 ? daysPerWeek : round2(daysPerWeek * execWeight);
             weeklySets.push(volumeEntry(planned, set, effective, daysPerWeek));
           }
@@ -398,14 +397,6 @@ export class HypertrophyAuditEngine {
       options.weakLinks,
       { energyStatus: options.energyStatus },
     );
-  }
-
-  private setExecutionWeight(entry: WorkoutExercise, set: SetEntry): number {
-    const side = set.performedSides ?? entry.performedSides;
-    const sideWeight = side === "left" || side === "right" ? 0.5 : 1;
-    const rom = ExecutionIdentity.profile(entry, set)?.rom;
-    const romWeight = rom === "shortened_partial" ? 0.65 : 1;
-    return sideWeight * romWeight;
   }
 
   private pickBestSafeRegionCandidate(

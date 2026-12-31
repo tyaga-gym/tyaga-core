@@ -2,6 +2,7 @@
 // TYAGA v4 — BIOMECHANICAL MUSCLE AGENT & KINEMATIC SOLVER CONTRACTS (PURE TS)
 // ============================================================================
 
+import type { ExecutionProfile } from "../lib/types";
 import type {
   HypertrophyRegionId,
   JointZone,
@@ -133,7 +134,10 @@ export interface KinematicDescriptor {
   profile: KinematicProfile;
 }
 
-export interface ExecutionProfileV4 {
+export interface ExecutionProfileV4 extends Pick<ExecutionProfile,
+  "squatDepth" | "pressDepth" | "footHeight" | "rdlKnee" | "calfKnee" |
+  "elbowPath" | "pressElbows" | "gripWidthCm" | "elbowFlexionDeg"
+> {
   shoulderPlaneDeg?: number;
   benchAngle?: number;
   torsoAngle?: number;
@@ -227,7 +231,7 @@ export interface AgentResolveResponse {
   solverVersion: string;
 }
 
-export const SOLVER_VERSION_V4 = "4.0.0";
+export const SOLVER_VERSION_V4 = "4.2.0";
 
 export const MUSCLE_TO_ZONE10: Readonly<Record<AnatomicalMuscleIdV4, AggregatedZone10>> = {
   "pectoralis-clavicular": "chest",

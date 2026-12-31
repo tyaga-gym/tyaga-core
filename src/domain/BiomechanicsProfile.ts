@@ -1,7 +1,14 @@
-import type { Exercise, SetEntry, WorkoutExercise } from "../lib/types";
+import type { Exercise, ExecutionProfile, SetEntry, WorkoutExercise } from "../lib/types";
+import { personalArmGuide } from "./ArmGuide";
+import { supportsGripWidth, upperKind } from "./UpperBodyTechnique";
 import { ExecutionIdentity } from "./ExecutionIdentity";
+import { leverGuide, leverMovement } from "./LeverGuide";
+import { editorialTechnique } from "./LowerBodyTechnique";
+import { normalizeLeverMeasurements, type LeverMeasurements } from "./LeverMeasurements";
 
 export interface BiomechanicsProfile {
+  /** Измерения не включают автоматически режим длинных рычагов. */
+  measurements?: LeverMeasurements;
   /** Выбранный атлетом режим, а не оценка пропорций по росту. */
   longLevers: boolean;
   /** Биакромиальная ширина плеч в см (опционально, 30–60 см). */
@@ -32,25 +39,33 @@ function normalizeBiacromial(v: unknown): number | null {
   return Math.round(n * 10) / 10;
 }
 
-/** Локальный антропометрический профиль атлета: режим длинных рычагов и расчёт ширины хвата в жиме. */
+/** Личный профиль: необязательные замеры, независимый режим длинных рычагов и ориентир хвата в жиме. */
 export class BiomechanicsProfileStore {
   static key(accountId?: string): string {
     return accountId ? `${STORAGE_KEY}:${accountId}` : STORAGE_KEY;
   }
 
-  static read(storage: StorageLike | null = defaultStorage(), accountId?: string): BiomechanicsProfile {
-    if (!storage) return { ...DEFAULT_BIOMECHANICS_PROFILE };
+  private static stored(storage: StorageLike | null, accountId?: string): Partial<Omit<BiomechanicsProfile, "measurements">> & { measurements?: LeverMeasurements | null } {
     try {
-      const raw = storage.getItem(BiomechanicsProfileStore.key(accountId));
-      if (!raw) return { ...DEFAULT_BIOMECHANICS_PROFILE };
-      const parsed = JSON.parse(raw) as Partial<BiomechanicsProfile>;
-      return {
-        longLevers: parsed?.longLevers === true,
-        biacromialCm: normalizeBiacromial(parsed?.biacromialCm),
-      };
+      const raw = storage?.getItem(this.key(accountId));
+      return raw ? JSON.parse(raw) ?? {} : {};
     } catch {
-      return { ...DEFAULT_BIOMECHANICS_PROFILE };
+      return {};
     }
+  }
+
+  static measurementsCleared(storage: StorageLike | null = defaultStorage(), accountId?: string) {
+    return this.stored(storage, accountId).measurements === null;
+  }
+
+  static read(storage: StorageLike | null = defaultStorage(), accountId?: string): BiomechanicsProfile {
+    const parsed = this.stored(storage, accountId);
+    const measurements = normalizeLeverMeasurements(parsed.measurements);
+    return {
+      longLevers: parsed.longLevers === true,
+      biacromialCm: normalizeBiacromial(parsed.biacromialCm),
+      ...(measurements && { measurements }),
+    };
   }
 
   static save(
@@ -68,10 +83,19 @@ export class BiomechanicsProfileStore {
     accountId?: string,
   ): BiomechanicsProfile | null {
     if (!storage) return null;
-    const clean = { longLevers: next.longLevers === true, biacromialCm: normalizeBiacromial(next.biacromialCm) };
+    const edited = Object.hasOwn(next, "measurements");
+    const previous = this.stored(storage, accountId).measurements;
+    const measurements = normalizeLeverMeasurements(edited ? next.measurements : previous);
+    if (edited && next.measurements !== undefined && (!measurements || Object.keys(next.measurements).length !== Object.keys(measurements).length)) return null;
+    const clean = {
+      longLevers: next.longLevers === true, biacromialCm: normalizeBiacromial(next.biacromialCm),
+      ...(measurements && { measurements }),
+    };
     if (next.biacromialCm !== null && clean.biacromialCm === null) return null;
     try {
-      storage.setItem(this.key(accountId), JSON.stringify(clean));
+      // Отсутствие поля у старого клиента и явное удаление на другом устройстве — разные события.
+      const cleared = !measurements && (edited || previous === null);
+      storage.setItem(this.key(accountId), JSON.stringify(cleared ? { ...clean, measurements: null } : clean));
     } catch {
       return null;
     }
@@ -98,7 +122,29 @@ export class BiomechanicsProfileStore {
 
   /** В зале подсказка относится к выбранному подходу, в списке — ко всей карточке. */
   static workoutCue(exercise: Exercise | undefined, profile: BiomechanicsProfile, entry: WorkoutExercise, selected?: SetEntry): string | null {
-    if (!profile.longLevers || !exercise || exercise.custom || exercise.source || exercise.provenance.reviewStatus !== "editorial") return null;
+    if (!exercise || exercise.custom || exercise.source || exercise.provenance.reviewStatus !== "editorial") return null;
+    const movement = leverMovement(exercise.id);
+    const upper = upperKind(exercise.id);
+    if ((upper || movement) && editorialTechnique(exercise) && (profile.measurements || profile.biacromialCm != null)) {
+      const rows = selected ? [selected] : entry.sets.filter(s => !s.droppedBy && !s.warmup);
+      const variants = rows.map(s => ExecutionIdentity.profile(entry, s));
+      const base = variants.length ? variants[0] : entry.execution;
+      // В списке не выдаём единичный вариант за технику всех подходов.
+      const same = (key: keyof ExecutionProfile) => variants.every(p => p?.[key] === base?.[key]);
+      const shared = <K extends keyof ExecutionProfile>(key: K) => same(key) ? base?.[key] : undefined;
+      if (upper && ((!same("elbowFlexionDeg") && profile.measurements?.upperArmCm && profile.measurements.forearmCm) ||
+          (!same("gripWidthCm") && profile.biacromialCm != null && supportsGripWidth(exercise.id)))) {
+        return "В подходах разная техника. Сравни их в разделе «Подходы и мышцы» → «Техника по подходам».";
+      }
+      const tip = upper ? personalArmGuide(exercise.id, {
+        elbowFlexionDeg: shared("elbowFlexionDeg"), gripWidthCm: shared("gripWidthCm"),
+      }, profile) : leverGuide(movement, profile.measurements, {
+        squatDepth: shared("squatDepth"), pressDepth: shared("pressDepth"), footHeight: shared("footHeight"),
+        rdlKnee: shared("rdlKnee"), torsoAngle: shared("torsoAngle"),
+      });
+      if (tip) return tip.cue;
+    }
+    if (!profile.longLevers) return null;
     if (exercise.id === "db-row" && (selected ? [selected] : entry.sets).some(s => ExecutionIdentity.profile(entry, s)?.elbowPath === "flared")) {
       return "Упрись свободной рукой. Сохраняй выбранную траекторию локтя, не разворачивая корпус.";
     }
@@ -109,7 +155,7 @@ export class BiomechanicsProfileStore {
         if (executions.some(e => (e?.benchAngle ?? 30) !== 30)) {
           return "Учитывай выбранный наклон скамьи. Опускай гантели до комфортной для плеч глубины.";
         }
-      } else if (executions.some(e => (e?.benchAngle ?? 0) !== 0 || e?.grip?.trim())) {
+      } else if (executions.some(e => (e?.benchAngle ?? 0) !== 0 || e?.grip?.trim() || e?.gripWidthCm != null || e?.pressElbows || e?.elbowFlexionDeg != null)) {
         return "Хват и наклон скамьи выбирай для своего варианта жима. Ориентир для стандартного жима здесь не применяется.";
       }
     }

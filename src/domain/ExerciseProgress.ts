@@ -95,6 +95,7 @@ export type ProgressContext = {
   inventory: ProgressionInventory;
   routines: readonly Routine[];
   pause: string | null;
+  lesson?: import("./CoachMemory").LessonFor;
   goal?: SeriesGoal;
 };
 
@@ -223,7 +224,11 @@ export function seriesGuidance(series: ExerciseResults, context: ProgressContext
     const last = history.at(-1)!;
     const trend = history === series.top ? topTrend : exerciseTrend(series, history, today);
     const blocked = [trend, topTrend].some(t => t.kind === "plateau" || t.kind === "fewer");
-    const step = nextStep(series, last, { ...context, goal: basis }, plan, freeRange, blocked);
+    const raw = nextStep(series, last, { ...context, goal: basis }, plan, freeRange, blocked);
+    const id = last.workout.routineId;
+    const lesson = id && raw.kind !== "hold" && context.lesson?.(id, series.entry.exerciseId, raw.kind,
+      raw.kind === "weight" ? raw.load - last.load : 0);
+    const step: NextStep = lesson && (lesson.level === "pending" || lesson.level === "wait") ? { kind: "hold", reason: lesson.reason } : raw;
     return { last, trend, plan, step };
   };
   const target = goal && series.byLoad.get(goal.load);

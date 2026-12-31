@@ -213,6 +213,7 @@ export class TrainingProgram {
       accountId?: string;
       longLevers?: boolean;
       manualDeload?: boolean;
+      trial?: { exercise: string; referenceDate: string; allowedIncrease?: number };
       bodyMassKg?: number;
     },
   ): Workout {
@@ -264,8 +265,10 @@ export class TrainingProgram {
         const definition = exerciseForEntry(plan);
         if (!definition) return [];
         const range = this.range(plan);
+        const trial = !laid && !cycle && !r.eightDayCycle && !r.periodization && !options?.manualDeload &&
+          r.progression === "double" && options?.trial?.exercise === plan.exerciseId ? options.trial : undefined;
         const previous = this.reference(
-          referenceHistory,
+          trial ? referenceHistory.filter(w => w.routineId === r.id && w.date === trial.referenceDate) : referenceHistory,
           plan,
           !!cycle,
           today,
@@ -280,6 +283,7 @@ export class TrainingProgram {
         const progressive = definition.catalogRevision !== 1;
         // DUP v2 управляет прогрессией полностью в `withLaid` (`adaptV2AuxSets`) — изолируем его от до-`withLaid` DDP-прохода.
         const canIncrease =
+          (!trial || (work.length > 0 && trial.allowedIncrease === Math.round((work[0].weight + r.incrementKg) * 100) / 100)) &&
           !deload &&
           !v2 &&
           r.progression === "double" &&
@@ -354,7 +358,7 @@ export class TrainingProgram {
               // R03-REQ02: подход N — из «Прошлого» (как «Повторить прошлые»); без истории повторы и RIR не
               // выдумываются — план программы виден серой подсказкой (repMin/repMax), а не записан как введённое.
               reps: raised !== undefined ? range.min : ref ? ref.reps : s.warmup ? s.reps : 0,
-              rir: s.warmup ? s.rir : (ref?.rir ?? null),
+              rir: s.warmup ? s.rir : trial ? null : (ref?.rir ?? null),
               ...(deload && cycle ? { rir: cycle.deloadRir } : {}),
               ...(definition.recording.type === "duration"
                 ? {
