@@ -1,3 +1,4 @@
+import { techniqueHint } from "./UpperBodyTechnique";
 import { BiomechanicalVerifier } from "./BiomechanicalVerifier";
 import { KinematicMuscleSolver, makeDescriptor } from "./KinematicMuscleSolver";
 import { SEED_KINEMATICS_74 } from "./KinematicSeed74";
@@ -149,9 +150,9 @@ export class BiomechanicalMuscleAgent {
           param,
           question: "Постановка стоп на платформе?",
           chips: [
-            { id: "stance-low", label: "Низко (квадрицепс)", executionPatch: { stance: "low narrow" } },
-            { id: "stance-mid", label: "По центру (баланс)", executionPatch: { stance: "mid shoulder" } },
-            { id: "stance-high", label: "Высоко и широко (ягодицы)", executionPatch: { stance: "high wide" } },
+            { id: "stance-low", label: "Низко", executionPatch: { footHeight: "low" } },
+            { id: "stance-mid", label: "По центру", executionPatch: { footHeight: "mid" } },
+            { id: "stance-high", label: "Высоко", executionPatch: { footHeight: "high" } },
           ],
         });
       } else if (param === "forearmRotation") {
@@ -167,6 +168,21 @@ export class BiomechanicalMuscleAgent {
       }
     }
     return out;
+  }
+
+  /** Подбираем форму подсказок, а не идентификатор нового упражнения. Не гадаем о направлении тяги. */
+  static armGuideVariant({ descriptor: d, verification, clarifyingQuestions, canonicalSlug }: AgentResolveResponse) {
+    if (!verification.passed || clarifyingQuestions.some(q => q.param === "pullVector" || q.param === "benchAngleDeg")) return;
+    const { implement, supportType, laterality } = d.profile;
+    if (KinematicMuscleSolver.isHorizontalRow(d)) {
+      if (laterality === "unilateral" || implement === "dumbbell") return implement === "dumbbell" ? "db-row" : "row-single-cable";
+      if (implement === "barbell") return "row-bent-bar";
+      if (implement === "cable" || implement === "machine") return supportType === "chest_or_back_supported" ? "row-chest-supported" : "row";
+    }
+    if (supportType !== "lying" || (d.actions.shoulder_horizontal_adduction ?? 0) < 0.4 || (d.actions.elbow_extension ?? 0) < 0.4 ||
+      d.geometry.benchAngleDeg < 0 || d.geometry.benchAngleDeg > 60 || laterality !== "bilateral" || canonicalSlug === "jm-press") return;
+    if (implement === "dumbbell") return "flat-db-press";
+    if (implement === "barbell") return canonicalSlug === "close-grip-bench" ? "close-grip-bench" : "bench";
   }
 
   /** Only a sufficiently resolved, structurally valid estimate is applicable. */
@@ -187,7 +203,7 @@ export class BiomechanicalMuscleAgent {
   /** Оффлайн-резолвер (Tier 0 + Tier 4 RU/EN NLP -> Solver -> Verifier). */
   resolveOffline(req: AgentResolveRequest): AgentResolveResponse {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
-    const parsed = this.parseOfflineQuery(req.queryText, req.machineBrandHint);
+    const parsed = this.parseOfflineQuery(req.queryText, req.machineBrandHint, req.executionProfile?.footHeight);
     const descriptor = Object.keys(parsed.descriptor.actions).length
       ? KinematicMuscleSolver.applyExecutionProfile(parsed.descriptor, req.executionProfile)
       : parsed.descriptor;
@@ -245,7 +261,7 @@ export class BiomechanicalMuscleAgent {
    * Tier 0 + Tier 4: детерминированный RU/EN NLP-парсер брендовых тренажёров,
    * сленговых названий и произвольных описаний в KinematicDescriptor.
    */
-  parseOfflineQuery(queryText: string, brandHint?: string): ParsedOfflineResult {
+  parseOfflineQuery(queryText: string, brandHint?: string, footHeight?: KinematicDescriptor["geometry"]["stanceFootHeight"]): ParsedOfflineResult {
     const trimmed = queryText.trim();
     const full = `${trimmed} ${brandHint ?? ""}`.toLowerCase().replace(/\s+/g, " ");
 
@@ -400,7 +416,18 @@ export class BiomechanicalMuscleAgent {
     const isRowQuery = /(тяга|row|хаммер|hammer)/.test(full) &&
       !/(станов|deadlift|румын|rdl|жим|press|присед|squat|\bcurls?\b|сгибан.*рук|молот)/.test(full);
     if (isRowQuery) {
-      const hasVector = /(верхн|сверх|high|low|сниз|горизонт|к поясу|к груди|pulldown|подтяг)/.test(full);
+      const vertical = /(верхн\S*\s+блок|сверху\s+вниз|pulldown|pull.down|подтяг)/.test(full);
+      if (vertical) {
+        const id = /подтяг/.test(full) ? "pullup" : "lat-pulldown";
+        return {
+          canonicalSlug: id, displayName: trimmed, confidence: 0.88, missingParams: [],
+          rationale: "Вертикальная тяга: широчайшие приводят плечо, сгибатели локтя помогают тянуть.",
+          descriptor: SEED_KINEMATICS_74[id], source: "offline_kinematic",
+        };
+      }
+      const bent = /(в наклоне|bent.over)/.test(full);
+      const single = /(одной рукой|одноруч|one.arm|single.arm|гантели(?:\s|$)|гантелью)/.test(full);
+      const hasVector = bent || /(верхн|сверх|high|low|сниз|горизонт|к поясу|к груди)/.test(full);
       const isSupported = /(упор|хаммер|hammer|тренаж|machine|chest.support)/.test(full);
       const isFlared = /(развед|flared|локти в стороны)/.test(full);
       const isTucked = /(прижат|tuck|локти ближе к корпусу)/.test(full);
@@ -433,10 +460,11 @@ export class BiomechanicalMuscleAgent {
             torsoAngleDeg: isSupported ? 80 : 45,
           },
           {
-            supportType: isSupported ? "chest_or_back_supported" : "seated_unsupported",
-            loadVector: /(хаммер|hammer|рычаг|lever)/.test(full) ? "lever_arc" : "cable_aligned",
+            supportType: isSupported ? "chest_or_back_supported" : bent ? "free_standing" : "seated_unsupported",
+            laterality: single ? "unilateral" : "bilateral",
+            loadVector: /(хаммер|hammer|рычаг|lever)/.test(full) ? "lever_arc" : /(гантел|штанг|db|dumbbell|barbell)/.test(full) ? "gravity_vertical" : "cable_aligned",
             peakTorqueZone: "mid",
-            implement: /(гантел|db|dumbbell)/.test(full) ? "dumbbell" : /(блок|кабел|cable)/.test(full) ? "cable" : "machine",
+            implement: /(гантел|db|dumbbell)/.test(full) ? "dumbbell" : /(штанг|barbell)/.test(full) ? "barbell" : /(блок|кабел|cable)/.test(full) ? "cable" : "machine",
           },
         ),
         source: "offline_kinematic",
@@ -460,19 +488,29 @@ export class BiomechanicalMuscleAgent {
     if (/(жим|press|брус|dip|сведен|развод|fly|pec)/.test(full) && !/(ног|leg|икр|calf)/.test(full)) {
       const isFly = /(сведен|развод|fly|pec|бабочк|кроссовер)/.test(full);
       const isOverhead = /(стоя|сидя.*плеч|дельт|армей|overhead|ohp|shoulder)/.test(full);
-      const isIncline = /(наклон|верх|incline|30|45)/.test(full);
+      // Числа могут быть весом, шириной хвата или углом локтя, а не наклоном скамьи.
       const isDecline = /(вниз|обратн.*наклон|decline|брус|dip)/.test(full);
-      const benchAngle = isOverhead ? 80 : isIncline ? 30 : isDecline ? -15 : 0;
-      const hasAngleHint = isOverhead || isIncline || isDecline || /(горизонт|flat|лёжа|лежа)/.test(full);
+      const specified = full.match(/(?:жим|скамь[яеи]|под|наклон\S*|press|bench|incline)\s+(0|15|30|45|60)\s*°/);
+      const isIncline = !isDecline && /(наклон|верх груд|incline)/.test(full);
+      const benchAngle = isOverhead ? 80 : isDecline ? -15 : specified ? Number(specified[1]) : isIncline ? 30 : 0;
+      const hasAngleHint = !!specified || isOverhead || isIncline || isDecline || /(горизонт|flat|лёжа|лежа|bench press)/.test(full);
       const isMachine = /(тренаж|хаммер|hammer|смит|smith|machine|рычаг|technogym|matrix)/.test(full);
+      if (!isFly && !isMachine && hasAngleHint && benchAngle === 0 && !/(гантел|dumbbell|\bdb\b)/.test(full) &&
+          /(узк\S*\s+хват|close[ -]grip)/.test(full)) {
+        return {
+          canonicalSlug: "close-grip-bench", displayName: trimmed, confidence: 0.9, missingParams: [],
+          rationale: "В жиме узким хватом трицепс разгибает локоть, грудные и передняя дельта двигают плечо.",
+          descriptor: SEED_KINEMATICS_74["close-grip-bench"], source: "offline_kinematic",
+        };
+      }
 
       return {
         canonicalSlug: slugify(trimmed),
         displayName: trimmed || "Жимовое упражнение",
         rationale: isOverhead
           ? "Вертикальный жим (угол 80°): первичный стимул на переднюю дельту с ассистенцией средней дельты и трицепса."
-          : isIncline
-            ? "Жим на наклонной 30° смещает первичный акцент на ключичный пучок (верх груди)."
+          : benchAngle > 0 && !isFly
+            ? techniqueHint({ benchAngle })!
             : "Горизонтальное приведение плеча акцентирует грудинный отдел большой грудной мышцы.",
         confidence: hasAngleHint ? 0.88 : 0.72,
         missingParams: hasAngleHint ? [] : ["benchAngleDeg"],
@@ -495,12 +533,13 @@ export class BiomechanicalMuscleAgent {
     }
 
     // 10. Ноги: жим ногами / присед / разгибания / сгибания / икры
-    if (/(жим ног|leg ?press)/.test(full)) {
-      const hasStance = /(высок|high|низк|low|широк|wide|узк|narrow)/.test(full);
+    const calfRaise = /(на носки|жим носками|икр|calf|голен)/.test(full);
+    if (/(жим ног|leg ?press)/.test(full) && !calfRaise) {
+      const hasStance = footHeight != null || /(высок|high|низк|low|центр|mid)/.test(full);
       return {
         canonicalSlug: slugify(trimmed),
         displayName: trimmed || "Жим ногами",
-        rationale: "Синхронное разгибание колена и бедра в направляющих (rectus-femoris ингибирована парадоксом Ломбарда).",
+        rationale: "Квадрицепс работает при любой высоте стоп. Вклад ягодичных и приводящих зависит и от глубины жима.",
         confidence: hasStance ? 0.9 : 0.75,
         missingParams: hasStance ? [] : ["stanceFootHeight"],
         descriptor: makeDescriptor(
@@ -536,8 +575,8 @@ export class BiomechanicalMuscleAgent {
         canonicalSlug: slugify(trimmed),
         displayName: trimmed || "Сгибание ног",
         rationale: seated
-          ? "Сгибание колена при согнутом бедре (85°) растягивает двусуставные мышцы задней поверхности бедра (stretchScore 3)."
-          : "Сгибание колена при разогнутом бедре фокусируется на короткой головке и полусухожильной в укороченной позиции.",
+          ? "При одинаковом угле колена двусуставные мышцы задней поверхности бедра длиннее сидя, чем лёжа."
+          : "Показан вариант лёжа. При том же угле колена двусуставные мышцы задней поверхности бедра короче, чем сидя.",
         confidence: 0.9,
         missingParams: [],
         descriptor: seated ? SEED_KINEMATICS_74["legcurl-seated"] : SEED_KINEMATICS_74["legcurl-prone"],
@@ -545,14 +584,12 @@ export class BiomechanicalMuscleAgent {
       };
     }
 
-    if (/(икр|носки|calf|голен)/.test(full)) {
+    if (calfRaise) {
       const seated = /(сидя|seated|согнут)/.test(full);
       return {
         canonicalSlug: slugify(trimmed),
         displayName: trimmed || "Подъём на носки",
-        rationale: seated
-          ? "Согнутое колено (90°) переводит икроножную в активную недостаточность — работает изолированно камбаловидная (soleus)."
-          : "Прямое колено максимально растягивает и нагружает икроножную мышцу (gastrocnemius).",
+        rationale: "При сгибании колена икроножная становится короче, чем при почти прямом колене. Камбаловидная участвует в обоих вариантах.",
         confidence: 0.92,
         missingParams: [],
         descriptor: seated ? SEED_KINEMATICS_74["calf-seated"] : SEED_KINEMATICS_74["calf-standing-machine"],
@@ -618,8 +655,9 @@ export class BiomechanicalMuscleAgent {
       };
     }
 
-    if (/(станов|deadlift|румын|rdl|хип-?траст|ягодичн|мостик|hip thrust)/.test(full)) {
-      const thrust = /(хип-?траст|ягодичн|мостик|thrust|bridge)/.test(full);
+    const thrust = /(хип[ -]?траст|ягодичн[а-яё]* мост|мостик|hip thrust|glute bridge)/.test(full);
+    if (thrust || /(станов|deadlift|румын|rdl)/.test(full)) {
+      const rdl = /(румын|rdl|romanian)/.test(full);
       return {
         canonicalSlug: slugify(trimmed),
         displayName: trimmed || (thrust ? "Хип-траст" : "Тазодоминантная тяга"),
@@ -628,7 +666,8 @@ export class BiomechanicalMuscleAgent {
           : "Разгибание бедра в глубоком сгибании грузит длинную головку бицепса бедра, полуперепончатую и ягодицы.",
         confidence: 0.88,
         missingParams: [],
-        descriptor: thrust ? SEED_KINEMATICS_74["barbell-hip-thrust"] : SEED_KINEMATICS_74.rdl,
+        descriptor: thrust ? SEED_KINEMATICS_74["barbell-hip-thrust"]
+          : rdl ? SEED_KINEMATICS_74[/(гантел|dumbbell)/.test(full) ? "db-rdl" : "rdl"] : SEED_KINEMATICS_74["deadlift-bar"],
         source: "offline_kinematic",
       };
     }
@@ -638,10 +677,11 @@ export class BiomechanicalMuscleAgent {
       return {
         canonicalSlug: slugify(trimmed),
         displayName: trimmed || "Приседание",
-        rationale: "Синхронное разгибание колена и бедра: первичный стимул на широкие мышцы бедра и большую ягодичную.",
+        rationale: "Квадрицепс разгибает колено. При увеличении глубины больше работы могут взять большая ягодичная и большая приводящая.",
         confidence: 0.86,
         missingParams: [],
-        descriptor: machine ? SEED_KINEMATICS_74["hack-squat"] : SEED_KINEMATICS_74.squat,
+        descriptor: /(выпад|lunge)/.test(full) ? SEED_KINEMATICS_74["lunge-bar"]
+          : machine ? SEED_KINEMATICS_74["hack-squat"] : SEED_KINEMATICS_74.squat,
         source: "offline_kinematic",
       };
     }

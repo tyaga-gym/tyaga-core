@@ -87,6 +87,7 @@ export interface SmartCoachV2Summary {
 }
 
 export interface SmartCoachAnalyzeOptions {
+  lesson?: import("./CoachMemory").LessonFor;
   seriesGoals?: readonly SeriesGoal[];
   volumeReferences?: VolumeReferenceOverrides;
   isLongLimbed?: boolean;
@@ -687,6 +688,10 @@ export class SmartCoach {
       const { step: suggestion, proposal } = seriesGuidance(row, { today, inventory, routines, pause: null, goal });
       if (suggestion.kind === "hold") continue;
       const weight = suggestion.kind === "weight";
+      const last = row.top.at(-1)!;
+      const lesson = last.workout.routineId && options?.lesson?.(last.workout.routineId, row.entry.exerciseId, suggestion.kind,
+        weight ? suggestion.load - last.load : 0);
+      if (lesson && (lesson.level === "pending" || lesson.level === "wait")) continue;
       seriesAction = {
         id: `series-${row.key}`, kind: "progression", priority: 2, exerciseKey: row.key,
         title: `${weight ? (proposal ? "Серия выполнена" : "Начни новую серию") : "Ещё один повтор"}: ${goal.name}`,
@@ -713,6 +718,8 @@ export class SmartCoach {
               ? { kind: "double", range, step: r.incrementKg, count: visit.sets.length } : prescription,
             range, false);
           if (suggestion.kind !== "weight" || suggestion.load <= visit.load) continue;
+          const lesson = visit.workout.routineId && options?.lesson?.(r.id, plan.exerciseId, "weight", suggestion.load - visit.load);
+          if (lesson && (lesson.level === "pending" || lesson.level === "wait")) continue;
           seenEx.add(plan.exerciseId);
           weightIncreaseRecommendations.push({
             exerciseId: plan.exerciseId, name: row.name, fromKg: visit.load, toKg: suggestion.load, targetReps: suggestion.reps,

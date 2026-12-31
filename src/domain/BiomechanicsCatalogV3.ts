@@ -1,5 +1,5 @@
 // ============================================================================
-// TYAGA v3 — BIOMECHANICAL CATALOG (18+3+1 REGIONS, PURE TS)
+// TYAGA v3 — BIOMECHANICAL CATALOG (18+4+1 REGIONS, PURE TS)
 // ============================================================================
 
 export type JointZone =
@@ -35,7 +35,7 @@ export type AuditedHypertrophyRegion =
   | "calves_gastroc"
   | "calves_soleus";
 
-export type AuxiliaryRegion = "delt_front" | "core_abs" | "spinal_erectors";
+export type AuxiliaryRegion = "adductor_magnus" | "delt_front" | "core_abs" | "spinal_erectors";
 export type UntargetedRegion = "shin_dorsiflexors";
 export type HypertrophyRegionId = AuditedHypertrophyRegion | AuxiliaryRegion;
 
@@ -151,6 +151,7 @@ export const ALL_HYPERTROPHY_REGIONS: readonly HypertrophyRegionId[] = [
   "delt_front",
   "core_abs",
   "spinal_erectors",
+  "adductor_magnus",
 ];
 
 export const REGION_META: Readonly<Record<HypertrophyRegionId, RegionMeta>> = {
@@ -166,14 +167,15 @@ export const REGION_META: Readonly<Record<HypertrophyRegionId, RegionMeta>> = {
   triceps_lateral_medial: { id: "triceps_lateral_medial", label: "Трицепс (лат./мед.)", audited: true, minSets: 4.0, cluster: "push_tri" },
   quads_vasti: { id: "quads_vasti", label: "Широкие мышцы бедра", audited: true, minSets: 6.0, cluster: "legs_quad" },
   quads_rectus_femoris: { id: "quads_rectus_femoris", label: "Прямая мышца бедра", audited: true, minSets: 3.0, cluster: "legs_quad" },
-  hams_hinge: { id: "hams_hinge", label: "Бицепс бедра (хиндж)", audited: true, minSets: 4.0, cluster: "legs_post" },
-  hams_knee_flexion: { id: "hams_knee_flexion", label: "Бицепс бедра (сгибание)", audited: true, minSets: 4.0, cluster: "legs_post" },
+  hams_hinge: { id: "hams_hinge", label: "Задняя поверхность бедра (разгибание бедра)", audited: true, minSets: 4.0, cluster: "legs_post" },
+  hams_knee_flexion: { id: "hams_knee_flexion", label: "Задняя поверхность бедра (сгибание колена)", audited: true, minSets: 4.0, cluster: "legs_post" },
   glutes_stretched: { id: "glutes_stretched", label: "Ягодицы (растяжение)", audited: true, minSets: 4.0, cluster: "legs_post" },
   glutes_shortened: { id: "glutes_shortened", label: "Ягодицы (сокращение)", audited: true, minSets: 2.0, cluster: "legs_post" },
   calves_gastroc: { id: "calves_gastroc", label: "Икроножная мышца", audited: true, minSets: 4.0, cluster: "legs_calf" },
   calves_soleus: { id: "calves_soleus", label: "Камбаловидная мышца", audited: true, minSets: 2.0, cluster: "legs_calf" },
   delt_front: { id: "delt_front", label: "Передняя дельта", audited: false, minSets: 2.0, cluster: "push_delt" },
   core_abs: { id: "core_abs", label: "Пресс / кор", audited: false, minSets: 4.0, cluster: "core" },
+  adductor_magnus: { id: "adductor_magnus", label: "Большая приводящая", audited: false, minSets: 0, cluster: "legs_post" },
   spinal_erectors: { id: "spinal_erectors", label: "Разгибатели спины", audited: false, minSets: 2.0, cluster: "legs_post" },
 };
 
@@ -343,8 +345,8 @@ const RAW_PROFILES: readonly RawTuple[] = [
   ["deadlift-stiff", "hinge_rdl", "total_external", 1.5, [3, 0, 0, 1, 1], [1, 0, 0, 0, 0], "lengthened", 3, 5.6, 4.9, [["hams_hinge", 1.0], ["glutes_stretched", 0.5], ["spinal_erectors", 0.5]]],
   ["rdl", "hinge_rdl", "total_external", 1.0, [2, 0, 0, 0, 1], [1, 0, 0, 0, 0], "lengthened", 3, 6.8, 5.8, [["hams_hinge", 1.0], ["glutes_stretched", 1.0], ["spinal_erectors", 0.5]]],
   ["db-rdl", "hinge_rdl", "per_implement", 0.5, [2, 0, 0, 0, 1], [0, 0, 0, 0, 0], "lengthened", 3, 7.6, 7.6, [["hams_hinge", 1.0], ["glutes_stretched", 1.0]]],
-  ["legcurl-seated", "ham_knee_flex", "machine_stack", 0.15, [0, 0, 0, 1, 0], [0, 0, 0, 0, 0], "lengthened", 3, 9.3, 9.3, [["hams_knee_flexion", 1.0], ["hams_hinge", 0.5]]],
-  ["legcurl-prone", "ham_knee_flex", "machine_stack", 0.15, [1, 0, 0, 1, 0], [0, 0, 0, 0, 0], "shortened", 1, 8.6, 8.6, [["hams_knee_flexion", 1.0]]],
+  ["legcurl-seated", "ham_knee_flex", "machine_stack", 0.15, [0, 0, 0, 1, 0], [0, 0, 0, 0, 0], "lengthened", 3, 9.3, 9.3, [["hams_knee_flexion", 1.0]]],
+  ["legcurl-prone", "ham_knee_flex", "machine_stack", 0.15, [1, 0, 0, 1, 0], [0, 0, 0, 0, 0], "shortened", 2, 8.6, 8.6, [["hams_knee_flexion", 1.0]]],
   ["barbell-hip-thrust", "glute_short", "total_external", 0.5, [1, 0, 0, 0, 0], [0, 0, 0, 0, 0], "shortened", 1, 7.8, 7.8, [["glutes_shortened", 1.0], ["glutes_stretched", 0.5]]],
   ["glute-bridge", "glute_short", "total_external", 0.15, [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], "shortened", 1, 9.1, 9.1, [["glutes_shortened", 1.0]]],
   ["calf-standing", "calf_straight", "total_external", 0.5, [1, 0, 0, 1, 0], [0, 0, 0, 0, 0], "lengthened", 3, 8.3, 8.3, [["calves_gastroc", 1.0], ["calves_soleus", 0.5]]],

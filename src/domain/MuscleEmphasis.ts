@@ -1,6 +1,7 @@
 import { EXERCISE_PROFILES_V3, type HypertrophyRegionId } from "./BiomechanicsCatalogV3";
 import { AnalyticsFacts } from "./AnalyticsFacts";
-import { hasCatalogGeometry } from "./SetTechnique";
+import { lowerKind } from "./LowerBodyTechnique";
+import { hasCatalogGeometry, recordedTechnique } from "./SetTechnique";
 import { ExecutionIdentity } from "./ExecutionIdentity";
 import type { MuscleReadinessGroupV2Id } from "./MuscleReadiness";
 import { targetVolumeRoles } from "./TargetVolumeRoles";
@@ -13,7 +14,7 @@ const regionGroup: Record<HypertrophyRegionId, MuscleReadinessGroupV2Id> = {
   biceps_stretch: "biceps", brachialis: "biceps", triceps_long_head: "triceps", triceps_lateral_medial: "triceps",
   quads_vasti: "quads", quads_rectus_femoris: "quads", hams_hinge: "hamstrings", hams_knee_flexion: "hamstrings",
   glutes_stretched: "glutes", glutes_shortened: "glutes", calves_gastroc: "calves", calves_soleus: "calves",
-  core_abs: "abs", spinal_erectors: "erectors",
+  core_abs: "abs", spinal_erectors: "erectors", adductor_magnus: "glutes",
 };
 
 export const groupZone: Record<MuscleReadinessGroupV2Id, Muscle> = {
@@ -54,5 +55,9 @@ export function setEmphasis(entry: WorkoutExercise, set: SetEntry, exercise: Exe
   }
   // Не переносим стандартный профиль на неизвестный диапазон углов или изменённый наклон.
   if (!profile || !targets.size || !hasCatalogGeometry(exercise, execution)) return;
+  // Без кривой конкретного тренажёра поза не сообщает положение пика нагрузки.
+  // Даже для свободного веса не переносим стандартный пик на изменённую технику.
+  if (lowerKind(exercise.id) && (recordedTechnique(exercise, execution) ||
+      !["squat", "front-squat", "body-squat", "goblet", "rdl", "db-rdl"].includes(exercise.id))) return;
   return { position: profile.resistanceProfile, source: "catalog", targets: [...targets] };
 }

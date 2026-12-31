@@ -17,6 +17,53 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 
 const STABILIZER_ONLY = new Set<AnatomicalMuscleIdV4>(["serratus-anterior", "supraspinatus"]);
 
+// Типовые позиции в нижней точке, а не измерения конкретного спортсмена.
+const SQUAT_DEPTH = { above: [65, 75], parallel: [95, 100], below: [120, 130] } as const;
+const PRESS_DEPTH = { shallow: [70, 65], moderate: [95, 95], deep: [125, 125] } as const;
+
+function isHipKneeExtension({ actions: a }: KinematicDescriptor) {
+  return (a.knee_extension ?? 0) >= 0.7 && (a.hip_extension ?? 0) >= 0.5 &&
+    (a.knee_flexion ?? 0) <= 0.15 && (a.ankle_plantarflexion ?? 0) < 0.5;
+}
+
+function isLegPress(d: KinematicDescriptor) {
+  const { actions: a, profile: p } = d;
+  return isHipKneeExtension(d) && (a.hip_extension ?? 0) > 0.65 && p.implement === "machine" &&
+    p.laterality === "bilateral" && p.loadVector === "lever_arc" &&
+    (p.supportType === "machine_guided" || p.supportType === "chest_or_back_supported");
+}
+
+function isSquat(d: KinematicDescriptor) {
+  const { profile: p } = d;
+  if (!isHipKneeExtension(d) || p.laterality !== "bilateral" || p.implement === "trap_bar") return false;
+  return (p.supportType === "free_standing" && p.loadVector === "gravity_vertical") ||
+    (p.implement === "machine" && p.supportType === "machine_guided" &&
+      (p.loadVector === "gravity_vertical" || (p.loadVector === "lever_arc" && !isLegPress(d))));
+}
+
+function isHipHingeAction({ actions: a }: KinematicDescriptor) {
+  return (a.hip_extension ?? 0) >= 0.7 && (a.knee_extension ?? 0) <= 0.15 &&
+    (a.knee_flexion ?? 0) <= 0.15 && (a.ankle_plantarflexion ?? 0) < 0.5;
+}
+
+function isRdlLike(d: KinematicDescriptor) {
+  const { geometry: g, profile: p } = d;
+  return isHipHingeAction(d) && p.supportType === "free_standing" && p.loadVector === "gravity_vertical" &&
+    (p.implement === "barbell" || p.implement === "dumbbell") && g.hipFlexionDeg >= 75 &&
+    g.kneeFlexionDeg >= 18 && g.kneeFlexionDeg <= 48;
+}
+
+function isCalfRaise({ actions: a }: KinematicDescriptor) {
+  return (a.ankle_plantarflexion ?? 0) >= 0.5 && (a.knee_extension ?? 0) <= 0.15 &&
+    (a.knee_flexion ?? 0) <= 0.15 && (a.hip_extension ?? 0) <= 0.15;
+}
+
+function isBridge(d: KinematicDescriptor) {
+  const { geometry: g, profile: p } = d;
+  return isHipHingeAction(d) && g.kneeFlexionDeg >= 65 && g.hipFlexionDeg <= 75 &&
+    (p.supportType === "lying" || p.supportType === "chest_or_back_supported");
+}
+
 function addScore(
   scores: Partial<Record<AnatomicalMuscleIdV4, number>>,
   id: AnatomicalMuscleIdV4,
@@ -37,10 +84,18 @@ function addRegion(
 
 /**
  * Первопринципный оффлайн-солвер биомеханики «Тяга v4» (O(1), <0.1 мс).
- * Выводит 35 анатомических мышц, 18+3 гипертрофических региона, 5-зонные риски JointGuard,
+ * Выводит 35 анатомических мышц, 18+4 гипертрофических региона, 5-зонные риски JointGuard,
  * axialLoadMultiplier, stretchScore и SFR строго из физического KinematicDescriptor.
  */
 export class KinematicMuscleSolver {
+  static lowerTechniqueKind(d: KinematicDescriptor) {
+    if (isLegPress(d)) return "legPress";
+    if (isSquat(d)) return "squat";
+    if (isRdlLike(d)) return "rdl";
+    if (isCalfRaise(d)) return "calf";
+    if ((d.actions.knee_flexion ?? 0) >= 0.5) return "legCurl";
+  }
+
   static isHorizontalRow({ actions }: KinematicDescriptor) {
     return (actions.elbow_flexion ?? 0) > 0 && (actions.scapular_retraction ?? 0) >= 0.4 && !actions.shoulder_adduction_frontal;
   }
@@ -79,7 +134,8 @@ export class KinematicMuscleSolver {
     if (exec.rom) next.profile.rom = exec.rom;
 
     const gripText = `${exec.grip ?? ""} ${exec.attachment ?? ""}`.toLowerCase();
-    if (gripText.trim() || exec.shoulderPlaneDeg !== undefined) {
+    const rowAngle = exec.elbowPath === "tucked" ? 15 : exec.elbowPath === "flared" ? 75 : undefined;
+    if (gripText.trim() || exec.shoulderPlaneDeg !== undefined || rowAngle !== undefined) {
       const isIsoCurl =
         (next.actions.elbow_flexion ?? 0) >= 0.8 &&
         (next.actions.shoulder_extension_sagittal ?? 0) < 0.4 &&
@@ -108,7 +164,7 @@ export class KinematicMuscleSolver {
       const isRow = KinematicMuscleSolver.isHorizontalRow(next);
       const path = gripText.trim();
       const degMatch = path.match(/^(\d{1,2})\s*°$/) ?? path.match(/(?:tucked|flared|локти)\s+(\d{1,2})\s*°/);
-      const plane = exec.shoulderPlaneDeg ?? (degMatch ? Number(degMatch[1]) : /flared|локти в стороны|разведённые локти/.test(path) ? 75
+      const plane = exec.shoulderPlaneDeg ?? rowAngle ?? (degMatch ? Number(degMatch[1]) : /flared|локти в стороны|разведённые локти/.test(path) ? 75
         : /tucked|локти ближе к корпусу|прижатые локти/.test(path) ? 15 : undefined);
       if (isRow && plane !== undefined && plane >= 0 && plane <= 90) {
         next.geometry.shoulderPlaneDeg = plane;
@@ -124,12 +180,29 @@ export class KinematicMuscleSolver {
       }
     }
 
+    const legPress = isLegPress(base);
+    const depth = legPress && exec.pressDepth ? PRESS_DEPTH[exec.pressDepth]
+      : isSquat(base) && exec.squatDepth ? SQUAT_DEPTH[exec.squatDepth] : undefined;
+    if (Array.isArray(depth)) [next.geometry.hipFlexionDeg, next.geometry.kneeFlexionDeg] = depth;
+
+    if (isRdlLike(base)) {
+      if (exec.rdlKnee === "slight") next.geometry.kneeFlexionDeg = 20;
+      if (exec.rdlKnee === "bent") next.geometry.kneeFlexionDeg = 48;
+    }
+    if (isCalfRaise(base)) {
+      if (exec.calfKnee === "straight") next.geometry.kneeFlexionDeg = 5;
+      if (exec.calfKnee === "bent") next.geometry.kneeFlexionDeg = 85;
+    }
+
     const stanceText = (exec.stance ?? "").toLowerCase();
-    if (stanceText.trim()) {
-      if (/(high|высок|верх)/.test(stanceText)) next.geometry.stanceFootHeight = "high";
+    if (legPress) {
+      if (exec.footHeight === "high" || exec.footHeight === "low" || exec.footHeight === "mid") {
+        next.geometry.stanceFootHeight = exec.footHeight;
+      } else if (/(high|высок|верх)/.test(stanceText)) next.geometry.stanceFootHeight = "high";
       else if (/(low|низк|нижн)/.test(stanceText)) next.geometry.stanceFootHeight = "low";
       else if (/(mid|средн)/.test(stanceText)) next.geometry.stanceFootHeight = "mid";
-
+    }
+    if (stanceText.trim()) {
       if (/(wide|широк|сумо|sumo)/.test(stanceText)) next.geometry.stanceWidth = "wide";
       else if (/(narrow|узк)/.test(stanceText)) next.geometry.stanceWidth = "narrow";
       else if (/(shoulder|плеч)/.test(stanceText)) next.geometry.stanceWidth = "shoulder";
@@ -307,36 +380,25 @@ export class KinematicMuscleSolver {
     const kFlex = a.knee_flexion ?? 0;
     const hAbd = a.hip_abduction ?? 0;
 
+    const compoundDepth = Math.min(g.hipFlexionDeg, g.kneeFlexionDeg);
     if (kExt > 0 && hExt <= 0.15) {
       // Изолированное разгибание ног (leg-extension) — единственное primary для rectus-femoris!
       addScore(scores, "rectus-femoris", 1.0 * kExt);
       addScore(scores, "quadriceps-vasti", 0.62 * kExt);
     } else if (kExt > 0 && hExt > 0.15) {
-      // Присед / жим ногами / выпады / Pendulum Squat / Trap Bar
       addScore(scores, "rectus-femoris", 0.25); // Строго стабилизатор (INV-04)
+      addScore(scores, "quadriceps-vasti", kExt >= 0.7 ? 1.0 : 0.6);
 
-      const isHighWide = g.stanceFootHeight === "high" && g.stanceWidth === "wide";
-      const isLow = g.stanceFootHeight === "low";
-      const isPendulumLike =
-        p.loadVector === "lever_arc" && p.supportType === "machine_guided" && kExt >= 0.9 && hExt <= 0.65;
-
-      if (isHighWide) {
-        addScore(scores, "gluteus-maximus", 1.0);
-        addScore(scores, "adductor-magnus", 0.85);
-        addScore(scores, "quadriceps-vasti", 0.62);
-        addScore(scores, "biceps-femoris-long", 0.55);
-        addScore(scores, "semimembranosus", 0.5);
-      } else if (isLow) {
-        addScore(scores, "quadriceps-vasti", 1.0);
-        addScore(scores, "gluteus-maximus", 0.65);
-        addScore(scores, "adductor-magnus", 0.45);
-      } else if (isPendulumLike) {
-        addScore(scores, "quadriceps-vasti", 1.0);
-        addScore(scores, "gluteus-maximus", 0.68);
-        addScore(scores, "adductor-magnus", 0.62);
-        addScore(scores, "biceps-femoris-long", 0.25);
+      // Высота и ширина стоп сами по себе не задают углы, плечи силы или работу задней поверхности.
+      if (isSquat(descriptor) || isLegPress(descriptor)) {
+        const deep = g.hipFlexionDeg >= 120 && g.kneeFlexionDeg >= 120;
+        const hipDrive = !deep && hExt <= 0.65 ? 0.68 : 1;
+        // Невыставленные углы (например, у обобщённого дескриптора) — не доказательство мелкого приседа.
+        const depthFactor = compoundDepth < 45 ? 0.8 : compoundDepth < 85 ? 0.58 : compoundDepth < 105 ? 0.76 : 1;
+        const lowModerate = isLegPress(descriptor) && g.stanceFootHeight === "low" && compoundDepth >= 85 && compoundDepth < 105;
+        addScore(scores, "gluteus-maximus", Math.max(0.43, hipDrive * (lowModerate ? 0.68 : depthFactor)));
+        addScore(scores, "adductor-magnus", deep ? 0.78 : 0.74 * depthFactor);
       } else {
-        addScore(scores, "quadriceps-vasti", kExt >= 0.7 ? 1.0 : 0.6);
         addScore(scores, "gluteus-maximus", hExt >= 0.65 ? 1.0 : 0.65);
         addScore(scores, "adductor-magnus", hExt >= 0.65 ? 0.7 : 0.45);
       }
@@ -345,10 +407,8 @@ export class KinematicMuscleSolver {
         addScore(scores, "biceps-femoris-long", 0.55);
       }
     } else if (hExt > 0 && kExt <= 0.15) {
-      // Чистый хиндж / ягодичный мост
-      const isShortenedGlute = p.peakTorqueZone === "shortened" && g.hipFlexionDeg <= 75;
       const isSpinalIso = (a.spinal_isometric_extension ?? 0) >= 0.85 && p.implement === "bodyweight";
-      if (isShortenedGlute) {
+      if (isBridge(descriptor)) {
         addScore(scores, "gluteus-maximus", 1.0);
         addScore(scores, "gluteus-medius", 0.55);
         addScore(scores, "biceps-femoris-long", 0.35);
@@ -362,15 +422,16 @@ export class KinematicMuscleSolver {
         addScore(scores, "semimembranosus", 0.92 * hExt);
         addScore(scores, "semitendinosus", 0.85 * hExt);
         addScore(scores, "gluteus-maximus", hExt >= 0.85 ? 1.0 : 0.62);
+        if (isRdlLike(descriptor)) addScore(scores, "adductor-magnus", 0.5);
       }
     }
 
     if (kFlex >= 0.5) {
-      // Сгибания ног сидя / лёжа (Maeo 2021)
-      addScore(scores, "biceps-femoris-short", 1.0 * kFlex);
-      addScore(scores, "semitendinosus", 1.0 * kFlex);
-      addScore(scores, "biceps-femoris-long", g.hipFlexionDeg >= 60 ? 0.95 * kFlex : 0.65 * kFlex);
-      addScore(scores, "semimembranosus", g.hipFlexionDeg >= 60 ? 0.85 * kFlex : 0.55 * kFlex);
+      // Положение таза меняет длину двусуставных мышц, но не превращает сгибание колена в хиндж.
+      addScore(scores, "biceps-femoris-short", kFlex);
+      addScore(scores, "semitendinosus", kFlex);
+      addScore(scores, "biceps-femoris-long", 0.95 * kFlex);
+      addScore(scores, "semimembranosus", 0.85 * kFlex);
     }
 
     if (hAbd >= 0.5) {
@@ -504,18 +565,19 @@ export class KinematicMuscleSolver {
 
     if (wOf("quadriceps-vasti") >= 0.5) addRegion(regions, "quads_vasti", wOf("quadriceps-vasti") as 1.0 | 0.5);
     if (wOf("rectus-femoris") >= 0.5) addRegion(regions, "quads_rectus_femoris", wOf("rectus-femoris") as 1.0 | 0.5);
+    const adductorW = wOf("adductor-magnus");
+    if (adductorW && (isSquat(descriptor) || isLegPress(descriptor) || isRdlLike(descriptor))) addRegion(regions, "adductor_magnus", adductorW);
 
     if (kFlex >= 0.5) {
       addRegion(regions, "hams_knee_flexion", 1.0);
-      if (g.hipFlexionDeg >= 60) addRegion(regions, "hams_hinge", 0.5);
-    } else {
+    } else if (hExt >= 0.5 && (kExt <= 0.15 || p.implement === "trap_bar")) {
       const hamHingeW = Math.max(wOf("biceps-femoris-long"), wOf("semimembranosus"));
       if (hamHingeW >= 0.5) addRegion(regions, "hams_hinge", hamHingeW as 1.0 | 0.5);
     }
 
     const gluteW = wOf("gluteus-maximus");
     if (gluteW >= 0.5) {
-      if (p.peakTorqueZone === "shortened" && g.hipFlexionDeg <= 75 && kExt <= 0.15) {
+      if (isBridge(descriptor)) {
         addRegion(regions, "glutes_shortened", 1.0);
         if (p.implement === "barbell") addRegion(regions, "glutes_stretched", 0.5);
       } else {
@@ -740,19 +802,36 @@ export class KinematicMuscleSolver {
     const g = d.geometry;
     const p = d.profile;
 
-    if (p.rom === "lengthened_partial") return 3;
+    const kneeExt = a.knee_extension ?? 0;
+    const kneeFlex = a.knee_flexion ?? 0;
+    const hipExt = a.hip_extension ?? 0;
+    if (kneeFlex >= 0.5) {
+      // При одинаковом ROM сгибание бедра удлиняет заднюю поверхность проксимально.
+      // Не обещаем высокую длину при почти полностью согнутом колене.
+      const longHip = g.hipFlexionDeg >= 60;
+      if (p.rom === "shortened_partial") return longHip ? 2 : 1;
+      return longHip ? 3 : 2;
+    }
     if (p.rom === "shortened_partial") return 1;
 
-    // Активная недостаточность икроножной сидя
-    if ((a.ankle_plantarflexion ?? 0) >= 0.5 && g.kneeFlexionDeg >= 65) return 1;
+    if (isCalfRaise(d)) return g.kneeFlexionDeg < 45 ? 3 : g.kneeFlexionDeg >= 65 ? 1 : 2;
+    if (isBridge(d)) return 1;
+    if (kneeExt >= 0.5) {
+      if (hipExt <= 0.15) return 2; // Разгибание колена без динамического сгибания бедра.
+      if (g.kneeFlexionDeg >= 115 && g.hipFlexionDeg >= 95) return 3;
+      if (g.kneeFlexionDeg >= 45 && g.kneeFlexionDeg < 85 && g.hipFlexionDeg < 85) return 1;
+      return 2;
+    }
+    if (hipExt >= 0.5 || (a.ankle_plantarflexion ?? 0) >= 0.5 || (a.hip_abduction ?? 0) >= 0.5) {
+      // Эвристика длины двусуставных мышц: сгибание бедра удлиняет, сгибание колена укорачивает.
+      // Это разность порядковых углов, не длина в сантиметрах и не внешний момент.
+      return isHipHingeAction(d) && p.supportType === "free_standing" &&
+        g.hipFlexionDeg >= 75 && g.hipFlexionDeg - g.kneeFlexionDeg >= 75 ? 3 : 2;
+    }
 
-    // Двусуставные и высокорастянутые позиции (stretchScore = 3)
-    if ((a.knee_flexion ?? 0) >= 0.7 && g.hipFlexionDeg >= 60) return 3;
+    if (p.rom === "lengthened_partial") return 3;
     if ((a.elbow_extension ?? 0) >= 0.75 && g.shoulderFlexionDeg >= 90 && p.peakTorqueZone === "lengthened") return 3;
     if ((a.elbow_flexion ?? 0) >= 0.8 && (g.shoulderFlexionDeg <= -15 || p.peakTorqueZone === "lengthened")) return 3;
-    if ((a.ankle_plantarflexion ?? 0) >= 0.5 && g.kneeFlexionDeg < 45) return 3;
-    if ((a.hip_extension ?? 0) >= 0.8 && (a.knee_extension ?? 0) <= 0.15 && p.peakTorqueZone === "lengthened") return 3;
-    if ((a.knee_extension ?? 0) >= 0.8 && p.peakTorqueZone === "lengthened" && g.kneeFlexionDeg >= 115) return 3;
 
     if (p.peakTorqueZone === "lengthened") {
       // Гантели, трос, брусья, глубокие рычаги дают более выраженное растяжение, чем штанга с ограничением груди
@@ -767,11 +846,7 @@ export class KinematicMuscleSolver {
       return 2;
     }
 
-    if (p.peakTorqueZone === "shortened") {
-      // Разгибание ног сидя (leg-extension) — всё равно даёт 2 за счёт растяжения прямой бедра в начале
-      if ((a.knee_extension ?? 0) >= 0.8 && (a.hip_extension ?? 0) <= 0.15) return 2;
-      return 1;
-    }
+    if (p.peakTorqueZone === "shortened") return 1;
 
     return 2;
   }

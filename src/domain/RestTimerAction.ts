@@ -31,7 +31,7 @@ export class RestTimerAction {
       restUntil: action.until,
       pausedRest: null,
       restFocus:
-        action.exerciseId && action.setId
+        action.exerciseId && action.setId && !draft.workout.exercises.some(e => e.sets.some(s => s.id === action.setId && s.droppedBy))
           ? { exerciseId: action.exerciseId, setId: action.setId }
           : draft.restFocus,
     };

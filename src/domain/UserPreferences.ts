@@ -7,6 +7,7 @@ import { DeloadPlan, type DeloadPlanRecord } from "./DeloadPlan";
 import { ExerciseNotesStore } from "./ExerciseNotesStore";
 import { GymInventoryStore, type GymInventory } from "./GymInventory";
 import { JointPainStore, type JointPainLog } from "./JointGuardEngine";
+import { normalizeLeverMeasurements, type LeverMeasurements } from "./LeverMeasurements";
 import { SeriesGoals, type SeriesGoal } from "./SeriesGoals";
 import type { BiologicalSex } from "./StrengthForecast";
 import type { BigLiftId } from "./StrengthTotal";
@@ -50,6 +51,8 @@ export interface UserPreferencesPayload {
   seriesGoals?: SeriesGoal[];
   longLevers: boolean;
   biacromialCm: number | null;
+  /** Пропуск — старый формат или ещё не измеряли; null — явная очистка. */
+  leverMeasurements?: LeverMeasurements | null;
   avoidExercises: AvoidedExercise[];
   jointPainLogs: JointPainLog[];
   deloadPlan: DeloadPlanRecord | null;
@@ -257,6 +260,7 @@ export class UserPreferences {
       }
     }
 
+    const leverMeasurements = v.leverMeasurements === null ? null : normalizeLeverMeasurements(v.leverMeasurements);
     const bodyMeasurements = BodyMeasurementsStore.normalizeList(v.bodyMeasurements);
 
     return {
@@ -268,6 +272,7 @@ export class UserPreferences {
       ...(Array.isArray(v.seriesGoals) ? { seriesGoals: SeriesGoals.normalize(v.seriesGoals) } : {}),
       longLevers: v.longLevers === true,
       biacromialCm,
+      ...(leverMeasurements !== undefined ? { leverMeasurements } : {}),
       avoidExercises: [...avoidById.values()],
       jointPainLogs,
       deloadPlan,
@@ -320,6 +325,7 @@ export class UserPreferences {
       seriesGoals: SeriesGoals.read(accountId, storage),
       longLevers: bio.longLevers,
       biacromialCm: bio.biacromialCm,
+      leverMeasurements: bio.measurements ?? (BiomechanicsProfileStore.measurementsCleared(storage, accountId) ? null : undefined),
       avoidExercises,
       jointPainLogs,
       deloadPlan,
@@ -333,7 +339,11 @@ export class UserPreferences {
     ExerciseNotesStore.writeAll(clean.exerciseNotes, accountId, storage);
     SupplementsStore.save(accountId, clean.supplements, storage);
     BiomechanicsProfileStore.save(
-      { longLevers: clean.longLevers, biacromialCm: clean.biacromialCm },
+      {
+        ...(clean.leverMeasurements !== undefined && { measurements: clean.leverMeasurements ?? undefined }),
+        longLevers: clean.longLevers,
+        biacromialCm: clean.biacromialCm,
+      },
       storage,
       accountId,
     );
@@ -486,6 +496,27 @@ export class UserPreferences {
       }
     }
 
+    let leverMeasurements = cur.leverMeasurements;
+    const incomingMeasurements = inc.leverMeasurements;
+    if (leverMeasurements && incomingMeasurements) {
+      for (const key of Object.keys(incomingMeasurements) as (keyof LeverMeasurements)[]) {
+        if (leverMeasurements[key] === incomingMeasurements[key]) continue;
+        if (leverMeasurements[key] !== undefined) {
+          conflicts++;
+          if (!replace) continue;
+        }
+        leverMeasurements[key] = incomingMeasurements[key];
+        settingsChanged = true;
+      }
+    } else if (incomingMeasurements !== undefined && incomingMeasurements !== leverMeasurements) {
+      // Явная очистка и восстановление поверх неё — такой же конфликт, как два разных замера.
+      if (leverMeasurements !== undefined) conflicts++;
+      if (leverMeasurements === undefined || replace) {
+        leverMeasurements = incomingMeasurements;
+        settingsChanged = true;
+      }
+    }
+
     const avoidMap = new Map(cur.avoidExercises.map((a) => [a.exerciseId, a]));
     for (const item of inc.avoidExercises) {
       const existing = avoidMap.get(item.exerciseId);
@@ -547,6 +578,7 @@ export class UserPreferences {
         ...(cur.seriesGoals || inc.seriesGoals ? { seriesGoals: SeriesGoals.normalize([...goals.values()]) } : {}),
         longLevers,
         biacromialCm,
+        ...(leverMeasurements !== undefined ? { leverMeasurements } : {}),
         avoidExercises: [...avoidMap.values()].slice(-60),
         jointPainLogs: [...painMap.values()].sort((a, b) => a.timestamp - b.timestamp).slice(-60),
         deloadPlan,

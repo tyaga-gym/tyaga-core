@@ -11,7 +11,8 @@ const weekFrom = "2026-11-09";
 const row = "row-chest-supported";
 
 function reconcile(regions: readonly RegionVolume[]) {
-  assert.equal(regions.length, 21);
+  assert.equal(regions.length, 22);
+  assert.ok(regions.some(r => r.region === "adductor_magnus"));
   assert.deepEqual(regions.map(r => r.region), ALL_HYPERTROPHY_REGIONS);
   for (const r of regions) {
     assert.equal(r.direct + r.indirect / 2, r.volume);

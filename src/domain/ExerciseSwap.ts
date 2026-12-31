@@ -1,6 +1,25 @@
 import { normalizeWorkoutEntry } from "../lib/catalog";
 import type { Exercise, SetEntry, WorkoutExercise } from "../lib/types";
 import { PreviousSets } from "./PreviousSets";
+import { lowerLabels, type LowerTechnique } from "./LowerBodyTechnique";
+
+// Даже если вес и повторы переносятся, глубина приседа не описывает другое упражнение.
+function withoutMovementTechnique<T extends Pick<SetEntry, "execution">>(row: T): T {
+  if (!row.execution) return row;
+  const execution = { ...row.execution };
+  delete execution.torsoAngle;
+  delete execution.benchAngle;
+  delete execution.elbowPath;
+  delete execution.pressElbows;
+  delete execution.elbowFlexionDeg;
+  delete execution.gripWidthCm;
+  delete execution.grip;
+  for (const field of Object.keys(lowerLabels) as (keyof LowerTechnique)[]) delete execution[field];
+  const result = { ...row };
+  if (Object.keys(execution).length) result.execution = execution;
+  else delete result.execution;
+  return result;
+}
 
 /**
  * Замена упражнения посреди тренировки (R08-REQ01). Если у нового упражнения то же правило веса и тот же тип записи
@@ -25,6 +44,18 @@ export class ExerciseSwap {
       ...(entry.supersetId ? { supersetId: entry.supersetId } : {}),
       ...(entry.bodyMassKg !== undefined ? { bodyMassKg: entry.bodyMassKg } : {}),
     }, next);
+  }
+
+  /** В программу переносим схему подходов и темп, но не геометрию, сторону, помощь или факты выполнения.
+   * В отличие от незаполненной строки живой тренировки, шаблону гравитрона нужно поле помощи, как в makeExerciseEntry. */
+  static routineSets(sets: SetEntry[], next: Exercise): SetEntry[] {
+    return sets.map(s => ({
+      id: crypto.randomUUID(), weight: 0, done: false, warmup: s.warmup, rir: s.rir,
+      ...(s.kind ? { kind: s.kind } : {}),
+      ...(s.execution?.tempo ? { execution: { tempo: s.execution.tempo } } : {}),
+      ...(next.recording.loadMode === "assisted_bodyweight" ? { assistanceKg: 0 } : {}),
+      ...(next.recording.type === "duration" ? { reps: 0, durationSeconds: s.durationSeconds ?? 45 } : { reps: s.reps }),
+    }));
   }
 
   /** Правило веса и тип записи (с учётом тренажёра и числа снарядов/латеральности). */
@@ -97,7 +128,8 @@ export class ExerciseSwap {
   /** Обновляет идентификатор, версию каталога и метаданные записи (`performedSides`, `bodyMassKg`) при замене. */
   static rename(old: WorkoutExercise, next: Exercise): WorkoutExercise {
     const renamed: WorkoutExercise = {
-      ...old,
+      ...(old.exerciseId === next.id ? old : withoutMovementTechnique(old)),
+      sets: old.exerciseId === next.id ? old.sets : old.sets.map(withoutMovementTechnique),
       exerciseId: next.id,
       displayNameSnapshot: next.name,
       catalogRevision: next.catalogRevision,

@@ -109,11 +109,16 @@ export class VolumeLandmarksCalculator {
     series.bySession.set(session, (series.bySession.get(session) ?? 0) + value);
   }
 
+  /** Пустая неделя — пробел в журнале, не доказательство отсутствия тренировок. */
+  static baseline(weeks: readonly number[]) {
+    const prior21 = weeks.reduce((a, b) => a + b, 0);
+    const baselineWeeks = weeks.filter(n => n > 0).length;
+    const weeklyBaseline = weeks.length === 3 && baselineWeeks === 3 && prior21 >= 6 ? prior21 / 3 : null;
+    return { prior21, baselineWeeks, weeklyBaseline };
+  }
+
   private static compare(series: SeriesAccumulator): RecordedVolumeComparison {
-    const prior21 = series.priorWeeks.reduce((a, b) => a + b, 0);
-    const baselineWeeks = series.priorWeeks.filter(n => n > 0).length;
-    // Minimum spread and amount for a descriptive ratio, not a way to certify complete logging.
-    const weeklyBaseline = baselineWeeks === 3 && prior21 >= 6 ? prior21 / 3 : null;
+    const { prior21, baselineWeeks, weeklyBaseline } = this.baseline(series.priorWeeks);
     const deltaPct = !series.current || weeklyBaseline === null ? null : Math.round((series.current / weeklyBaseline - 1) * 1000) / 10;
     return {
       current: series.current, prior21, baselineWeeks, weeklyBaseline, deltaPct,

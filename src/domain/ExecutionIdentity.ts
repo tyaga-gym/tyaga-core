@@ -1,4 +1,5 @@
-import { elbowLabels, ROW_GRIPS } from "./SetTechnique";
+import { limitedDepth, lowerKind, lowerNote, lowerTechnique } from "./LowerBodyTechnique";
+import { armNote, elbowLabels, ROW_GRIPS, upperTechnique } from "./UpperBodyTechnique";
 import type { ExecutionProfile, SetEntry, WorkoutExercise } from "../lib/types";
 
 /** Stable comparison identity; a machine ID never changes anatomical roles. */
@@ -33,7 +34,12 @@ export class ExecutionIdentity {
   }
   /** В архиве без указания ROM считаем амплитуду обычной. «Другая» не подтверждает полную. */
   static supportsMax(entry: WorkoutExercise, set: SetEntry): boolean {
-    const rom = set.execution?.rom ?? entry.execution?.rom;
+    const p = this.profile(entry, set);
+    const rom = p?.rom;
+    if (p && !entry.externalDefinition && entry.catalogRevision !== 1) {
+      const lower = lowerTechnique(lowerKind(entry.exerciseId), p);
+      if (limitedDepth(lower)) return false;
+    }
     return rom === undefined || rom === "full";
   }
   static readonly romLabels = {
@@ -55,6 +61,8 @@ export class ExecutionIdentity {
       p?.rom ? rom[p.rom] : undefined,
       p?.elbowPath && (p.grip === ROW_GRIPS.close || p.grip === ROW_GRIPS.wide) ? p.grip.split(",")[0] : p?.grip,
       p?.elbowPath && elbowLabels[p.elbowPath],
+      p && armNote(upperTechnique(entry.exerciseId, p) ?? {}),
+      p && lowerNote(lowerTechnique(lowerKind(entry.exerciseId), p) ?? {}),
       p?.attachment,
       p?.stance,
       p?.benchAngle === undefined ? undefined : `скамья ${p.benchAngle}°`,

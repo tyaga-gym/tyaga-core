@@ -81,7 +81,7 @@ export class WorkoutRestTimer {
 
   static start(draft: Draft, seconds: number, now: number, focus?: RestFocus, sourceSetId?: string,
     recommendation?: DraftRestRecommendation): Draft {
-    return this.replace(draft, {
+    const timer = this.replace(draft, {
       restUntil: now + seconds * 1000,
       pausedRest: null,
       restStartedAt: now,
@@ -89,6 +89,12 @@ export class WorkoutRestTimer {
       restFocus: focus,
       restSourceSetId: sourceSetId,
     }, recommendation);
+    // Только реальная галочка с назначением; пуск/сдвиг таймера вручную не меняет историю.
+    if (timer.restRecommendation && focus && sourceSetId && !draft.editing && !draft.retro && !draft.manualDuration) {
+      const pair = { source: sourceSetId, next: focus.setId, at: now, seconds: timer.restRecommendation.seconds };
+      timer.setPauses = [...(draft.setPauses ?? []).filter(p => p.source !== sourceSetId).slice(-2), pair];
+    }
+    return timer;
   }
 
   /** A suggestion applies to the next set only; it must not shorten or unpause its current rest. */
