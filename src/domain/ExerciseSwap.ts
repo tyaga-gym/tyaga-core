@@ -1,6 +1,7 @@
 import { normalizeWorkoutEntry } from "../lib/catalog";
 import type { Exercise, SetEntry, WorkoutExercise } from "../lib/types";
 import { PreviousSets } from "./PreviousSets";
+import { withoutEffortPhase } from "./EffortPhase";
 import { lowerLabels, type LowerTechnique } from "./LowerBodyTechnique";
 
 // Даже если вес и повторы переносятся, глубина приседа не описывает другое упражнение.
@@ -129,7 +130,7 @@ export class ExerciseSwap {
   static rename(old: WorkoutExercise, next: Exercise): WorkoutExercise {
     const renamed: WorkoutExercise = {
       ...(old.exerciseId === next.id ? old : withoutMovementTechnique(old)),
-      sets: old.exerciseId === next.id ? old.sets : old.sets.map(withoutMovementTechnique),
+      sets: old.exerciseId === next.id ? old.sets : old.sets.map(s => withoutMovementTechnique(withoutEffortPhase(s))),
       exerciseId: next.id,
       displayNameSnapshot: next.name,
       catalogRevision: next.catalogRevision,

@@ -24,6 +24,7 @@ type Shape = {
       weight?: number;
       reps?: number | null;
       rir?: number | null;
+      hardestPhase?: import("../lib/types").EffortPhase;
       warmup?: boolean;
       done?: boolean;
       kind?: string;
@@ -51,6 +52,7 @@ const signature = (w: Shape) =>
         s.weight ?? 0,
         s.reps ?? 0,
         s.rir ?? null,
+        s.hardestPhase ?? null,
         Boolean(s.warmup),
         s.done ?? true,
         s.kind ?? (s.warmup ? "warmup" : "normal"),

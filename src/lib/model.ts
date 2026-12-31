@@ -183,7 +183,7 @@ export function repeatWorkout(
         ...structuredClone(we),
         sets: we.sets
           .filter((s) => s.kind !== "reactivation")
-          .map(({ laidV2: _laidV2, timing: _timing, droppedBy: _droppedBy, ...s }) => ({
+          .map(({ laidV2: _laidV2, timing: _timing, droppedBy: _droppedBy, hardestPhase: _hardestPhase, ...s }) => ({
             ...s,
             id: crypto.randomUUID(),
             done: false,

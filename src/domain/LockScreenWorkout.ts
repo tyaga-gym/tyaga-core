@@ -198,7 +198,7 @@ export class LockScreenWorkout {
     if (!WorkoutIdleClock.valid(activity) || activity.at < d.startedAt || at < activity.at || at >= activity.at + windowMs ||
         (d.clock.runningSince === null && !d.restored && !d.idleReview)) return null;
     const position = flow.after(p.set.id)?.position;
-    const { set } = p;
+    const { hardestPhase: _hardestPhase, ...set } = p.set;
     // The tap records the end, not the beginning. Do not use this shortcut to adapt TM: it has no readiness check.
     const laidV2 = v2 ? LaidV2Log.normalize({ ...set.laidV2, endedAt: at, suppressed: true }) : set.laidV2;
     const completed = v2 ? { ...set, done: true, rir: LaidV2Log.actualRir(set), laidV2 } :

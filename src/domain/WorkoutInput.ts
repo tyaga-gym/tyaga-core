@@ -7,7 +7,8 @@ import { WorkoutRestTimer } from "./WorkoutRestTimer";
 export class WorkoutInput {
   /** Only for new rows, plan adjustments and history shortcuts. Never run on restore or undo. */
   static proposal(workout: Workout, previous?: Workout): Workout {
-    if (previous?.exercises === workout.exercises) return workout;
+    const sameWorkout = previous?.id === workout.id;
+    if (sameWorkout && previous?.exercises === workout.exercises) return workout;
     const prior = new Map(previous?.exercises.flatMap(e => e.sets.map(set => [set.id, { exerciseId: e.exerciseId, set }] as const)));
     return {
       ...workout,
@@ -15,8 +16,10 @@ export class WorkoutInput {
         ...entry,
         sets: entry.sets.map(set => {
           const old = prior.get(set.id);
-          const rir = old?.exerciseId === entry.exerciseId ? old.set.rir : null;
-          return set.done || set.rir === rir ? set : { ...set, rir };
+          const previousSet = old?.exerciseId === entry.exerciseId ? old.set : undefined;
+          const rir = previousSet?.rir ?? null;
+          const row = SetPropagation.edited(sameWorkout ? previousSet : undefined, set);
+          return row.done || row.rir === rir ? row : { ...row, rir };
         }),
       })),
     };
@@ -24,7 +27,7 @@ export class WorkoutInput {
 
   static edit(sets: SetEntry[], index: number, patch: Partial<SetEntry>, propagate: boolean,
     repeatRir: boolean, snapshot?: SetFollowers | null): SetEntry[] {
-    if (!propagate) return sets.map((set, i) => i === index ? { ...set, ...patch } : set);
+    if (!propagate) return sets.map((set, i) => i === index ? SetPropagation.edited(set, { ...set, ...patch }) : set);
     if (repeatRir || !("rir" in patch)) return SetPropagation.apply(sets, index, patch, snapshot);
     const followers = snapshot?.setId === sets[index].id ? snapshot : SetPropagation.followers(sets, index);
     return SetPropagation.apply(sets, index, patch, followers && {

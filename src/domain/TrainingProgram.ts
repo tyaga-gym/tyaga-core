@@ -338,7 +338,7 @@ export class TrainingProgram {
                 : undefined,
           sets: sets
             .filter((s) => s.kind !== "reactivation")
-            .map(({ laidV2: _laidV2, timing: _timing, droppedBy: _droppedBy, ...s }) => {
+            .map(({ laidV2: _laidV2, timing: _timing, droppedBy: _droppedBy, hardestPhase: _hardestPhase, ...s }) => {
             const idx = s.warmup ? -1 : index++;
             const ref = idx < 0 ? undefined : refs?.length
               ? refs.find((candidate) => candidate.laidV2?.plan?.index === idx) : (work[idx] ?? work.at(-1));
@@ -662,7 +662,7 @@ export class TrainingProgram {
         ...structuredClone(e),
         sets: e.sets
           .filter((s) => !s.droppedBy && s.kind !== "reactivation")
-          .map(({ laidV2: _laidV2, timing: _timing, droppedBy: _droppedBy, ...s }) => ({
+          .map(({ laidV2: _laidV2, timing: _timing, droppedBy: _droppedBy, hardestPhase: _hardestPhase, ...s }) => ({
           ...s,
           id: crypto.randomUUID(),
           done: false,

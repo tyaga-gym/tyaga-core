@@ -4,6 +4,7 @@ import { LaidDupPlan, type LaidDayPlan } from "./LaidDupPlan";
 import { LaidV2Log } from "./LaidV2Log";
 import { AnalyticsFacts } from "./AnalyticsFacts";
 import { DeloadEngine } from "./DeloadEngine";
+import { normalizeEffortPhase } from "./EffortPhase";
 import { priorHardWork, type RestLoadHistory } from "./RestLoadHistory";
 import { SmartRestPlanner } from "./SmartRestPlanner";
 
@@ -25,7 +26,7 @@ export class WorkoutSetRest {
     const start = set.laidV2?.startedAt;
     const valid = start !== undefined && start <= at && at - start <= 600_000;
     const log = !set.laidV2 || set.laidV2.plan ? set.laidV2 : valid ? { ...set.laidV2, endedAt: at } : undefined;
-    return { ...set, done: true, ...(set.laidV2 ? { laidV2: log } : {}), timing: {
+    return { ...normalizeEffortPhase(set), done: true, ...(set.laidV2 ? { laidV2: log } : {}), timing: {
       startedAtMs: valid ? start : null, completedAtMs: at, estimatedWorkSec: 30, plannedRestSec,
       localRestSec: null, systemicRestSec: null, effectiveRestSec: null, overtimeSec: 0, restRatio: null,
       restClass: "unknown", reliability: valid ? "exact_active" : "passive_reliable", restConfidence: 1,

@@ -5,6 +5,7 @@ import { ENERGY_CAPACITY_MULTIPLIER } from "./AdaptiveNutritionEngine";
 import { AnalyticsFacts } from "./AnalyticsFacts";
 import { isMultiJoint } from "./MovementPattern";
 import { ExecutionIdentity } from "./ExecutionIdentity";
+import { withoutEffortPhase } from "./EffortPhase";
 import { OneRepMaxFormulas } from "./OneRepMaxFormulas";
 /**
  * DeloadEngine
@@ -255,7 +256,7 @@ export class DeloadEngine {
           rir: config.targetRir, restSeconds: s.laidV2.plan.role === "top" || s.laidV2.plan.role === "backoff" ? 120 : 75,
         }, "deload") : s;
         return {
-          ...planned,
+          ...withoutEffortPhase(planned),
           id: `deload-set-${Date.now()}-${idx}-${crypto.randomUUID().slice(0, 6)}`,
           weight: scaledWeight,
           ...(scaledAssistance !== undefined ? { assistanceKg: scaledAssistance } : {}),
@@ -267,7 +268,7 @@ export class DeloadEngine {
       return {
         ...e,
         progressionNote: `Разгрузка (${config.name.toLowerCase()}): ${Math.round(config.intensityMultiplier * 100)} % рабочего веса, сокращённый объём, целевой запас RIR ${config.targetRir} — без отказа.`,
-        sets: [...warmups.map((w) => ({ ...w, done: false })), ...scaledWorking],
+        sets: [...warmups.map((w) => ({ ...withoutEffortPhase(w), done: false })), ...scaledWorking],
       };
     });
 
