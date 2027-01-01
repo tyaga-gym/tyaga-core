@@ -41,6 +41,10 @@ export function normalizeLeverMeasurements(raw: unknown): LeverMeasurements | un
   return Object.keys(result).length ? result : undefined;
 }
 
+export function measuredShoulderWidth(value: unknown): number | null {
+  return typeof value === "number" && value >= 30 && value <= 60 && Math.round(value * 10) / 10 === value ? value : null;
+}
+
 export function formatCm(value: number) {
   return `${String(Math.round(value * 10) / 10).replace(".", ",")} см`;
 }

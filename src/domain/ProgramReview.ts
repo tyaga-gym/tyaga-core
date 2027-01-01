@@ -35,7 +35,7 @@ export function reviewProgram(input: ReviewInput) {
   const concerns = active.some(Boolean) ? plan.lines.filter(line =>
     restricted.evaluateExerciseSafety(line.id, pain, profile.longLevers === true, nowMs).action !== "allow").map(line => line.name) : [];
   const recent = readiness.filter(r => r.residualLoadIndex !== null);
-  const recovery = recent.filter(r => !r.canTrain).map(r => ({ label: r.label, last: r.lastExposure?.date,
+  const recovery = recent.filter(r => !r.canTrain).map(r => ({ id: r.id, label: r.label, last: r.lastExposure?.date,
     direct: r.directSets10d, indirect: r.synergistSets10d }));
   const alert = active.includes(3) ? "При сильной, острой, ночной или отдающей боли останови нагрузку на эту зону и обратись к врачу. Подбор приостановлен." : undefined;
   const pause = alert ? undefined : input.resting ? "Сейчас важнее восстановление. Оставили разбор без предложений по замене."

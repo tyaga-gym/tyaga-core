@@ -58,7 +58,7 @@ const accents = { lengthened: "в растянутом положении", mid:
 /** Берём все нагрузки выбранного варианта (не только лучший подход), а на графике
  * повторов — только выбранную. ExerciseResults уже разделил технику, сторону,
  * калибровку и способ записи, проверил редакции, полноту и фактический RIR. */
-export function phaseHistory(series: ExerciseResults, { today, load, profile, pause }: Options) {
+function phaseWindow(series: ExerciseResults, { today, load }: Pick<Options, "today" | "load">) {
   const { entry, spec } = series;
   const sample = entry.sets[0];
   const exercise = exerciseForEntry(entry);
@@ -99,7 +99,20 @@ export function phaseHistory(series: ExerciseResults, { today, load, profile, pa
     : spec.loadMode === "assisted_bodyweight" && recent.some(v => v.load >= entry.bodyMassKg!) ? "Проверь помощь: она должна быть меньше массы тела." : undefined;
   const repeat = !issue ? recurring(days) : undefined;
   const comparison = !issue && window.length === 6 ? compareTriples(series, window, visits.filter(v => v.workout.date >= window[0].date)) : undefined;
-  const result = { ...common, issue, repeat, comparison };
+  return { result: { ...common, issue, repeat, comparison }, exercise, movement, sample, recent };
+}
+
+/** Только наблюдения: для паспорта не подбираем эксперименты и не читаем рекомендации. */
+export function phaseObservations(series: ExerciseResults, today: string) {
+  return phaseWindow(series, { today })?.result;
+}
+
+export function phaseHistory(series: ExerciseResults, { today, load, profile, pause }: Options) {
+  const window = phaseWindow(series, { today, load });
+  if (!window) return;
+  const { entry, spec } = series;
+  const { result, exercise, movement, sample, recent } = window;
+  const { repeat } = result;
   if (!repeat || repeat.phase === "even" || pause) return { ...result, pause, trial: undefined };
   const variable = new Set(recent.map(v => v.load)).size > 1;
   const emphasis = setEmphasis(entry, sample, exercise);

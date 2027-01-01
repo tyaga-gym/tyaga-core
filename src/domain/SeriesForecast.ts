@@ -32,7 +32,7 @@ function available(series: ExerciseResults, load: number, gear: GymInventory) {
   return (stack || steps >= 0) && Math.abs(steps - Math.round(steps)) < 1e-6;
 }
 
-function restChanged(visits: SetVisit[], index: number) {
+export function restChanged(visits: SetVisit[], index: number) {
   if (!index) return false;
   const sets = visits.map(v => v.sets[index]);
   const categories = new Set(sets.flatMap(s => s.laidV2?.rest?.source === "manual" ? [s.laidV2.rest.category] : []));

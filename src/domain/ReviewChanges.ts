@@ -38,17 +38,23 @@ function availableDay(day: Routine) {
   return !day.cycle && !day.periodization && !day.eightDayCycle;
 }
 
-/** Один вариант меняет только одну строку одного шаблона. Никакого суммирования взаимоисключающих сценариев. */
-export function reviewChanges(plan: Evidence, days: Routine[], readiness: MuscleReadinessV2Item[], options: ReviewOptions) {
-  const { profile = {}, excluded, available, limits, focus, pain = [], nowMs } = options;
+export function reviewRestrictions(recovery: readonly Pick<MuscleReadinessV2Item, "id">[], options: ReviewOptions) {
+  const { profile = {}, pain = [], nowMs } = options;
   const guard = new JointGuardEngine();
-  const tired = new Set(readiness.filter(r => r.residualLoadIndex !== null && !r.canTrain).map(r => r.id));
-  const used = new Set(plan.lines.map(line => line.id));
+  const tired = new Set(recovery.map(r => r.id));
   const blocked = new Set<string>();
   for (const e of EXERCISES) {
     if ((pain.length && guard.evaluateExerciseSafety(e.id, pain, profile.longLevers === true, nowMs).action !== "allow") ||
       (tired.size && [...MuscleReadiness.muscleRolesV2(e)].some(([id, role]) => role.dynamic && tired.has(id)))) blocked.add(e.id);
   }
+  return blocked;
+}
+
+/** Один вариант меняет только одну строку одного шаблона. Никакого суммирования взаимоисключающих сценариев. */
+export function reviewChanges(plan: Evidence, days: Routine[], readiness: MuscleReadinessV2Item[], options: ReviewOptions) {
+  const { profile = {}, excluded, available, limits, focus } = options;
+  const used = new Set(plan.lines.map(line => line.id));
+  const blocked = reviewRestrictions(readiness.filter(r => r.residualLoadIndex !== null && !r.canTrain), options);
   const pool = EXERCISES.flatMap(e => {
     if (used.has(e.id) || blocked.has(e.id) || excluded?.has(e.id) || e.recording.type === "duration" || !hasGear(e, available)) return [];
     const notes = resistanceNotes(e);
