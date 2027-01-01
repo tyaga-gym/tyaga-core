@@ -28,6 +28,7 @@ export type NutritionSourceType =
   | "homemade_recipe"
   | "quick_manual_kcal"
   | "text_portion_est"
+  | "photo_plate_clarified"
   | "photo_plate"
   | "llm_fallback_est";
 
@@ -103,6 +104,9 @@ export interface FoodEntry {
   telegramMessageId: number | null;
   botCardMessageId: number | null;
   clientMutationId?: string | null;
+  sourceSessionId?: string | null;
+  sourceCvOverride?: number | null;
+  clarificationApplied?: boolean;
   revision: number;
   updatedAtMs: number;
   deletedAtMs: number | null;
@@ -193,6 +197,7 @@ export const SOURCE_ERROR_PROFILE: Readonly<Record<NutritionSourceType, SourceEr
   homemade_recipe: { cv: 0.08, rhoIntra: 0.35, confidence: 0.87 },
   quick_manual_kcal: { cv: 0.1, rhoIntra: 0.6, confidence: 0.75 },
   text_portion_est: { cv: 0.16, rhoIntra: 0.55, confidence: 0.7 },
+  photo_plate_clarified: { cv: 0.13, rhoIntra: 0.35, confidence: 0.78 },
   photo_plate: { cv: 0.25, rhoIntra: 0.7, confidence: 0.55 },
   llm_fallback_est: { cv: 0.28, rhoIntra: 0.75, confidence: 0.45 },
 };

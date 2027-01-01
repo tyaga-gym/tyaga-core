@@ -100,7 +100,11 @@ export function recomputeDailyNutritionAggregate(
     totals.alcoholG += e.macros.alcoholG || 0;
 
     const rho = Math.max(0, Math.min(1, e.rhoIntra));
-    const sigma = Math.max(0, e.sigmaKcal);
+    const effectiveSigma =
+      e.sourceCvOverride !== undefined && e.sourceCvOverride !== null && Number.isFinite(e.sourceCvOverride) && e.sourceCvOverride > 0
+        ? e.macros.kcal * Math.min(0.35, Math.max(0.03, e.sourceCvOverride))
+        : e.sigmaKcal;
+    const sigma = Math.max(0, effectiveSigma);
     varRandDay += (1 - rho) * sigma * sigma;
     sdCorrDay += Math.sqrt(rho) * sigma;
 
