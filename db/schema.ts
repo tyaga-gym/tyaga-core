@@ -481,6 +481,22 @@ export const dailyNutritionLogs = sqliteTable(
     partialLog: integer("partial_log").notNull().default(0),
     dayClosed: integer("day_closed").notNull().default(0),
     notes: text("notes"),
+    // Migration 0021: granular aggregation, correlated Kalman uncertainty & Sync v2 metadata
+    entryMode: text("entry_mode").notNull().default("manual_override"),
+    entriesCount: integer("entries_count").notNull().default(0),
+    fiberG: real("fiber_g").notNull().default(0),
+    alcoholG: real("alcohol_g").notNull().default(0),
+    varRandDay: real("var_rand_day").notNull().default(0),
+    sdCorrDay: real("sd_corr_day").notNull().default(0),
+    sigmaKcalDay: real("sigma_kcal_day").notNull().default(210),
+    weightedConfidence: real("weighted_confidence").notNull().default(0.75),
+    photoKcalShare: real("photo_kcal_share").notNull().default(0),
+    weighedKcalShare: real("weighed_kcal_share").notNull().default(0),
+    dayStatus: text("day_status").notNull().default("open"),
+    hasMergeAmbiguity: integer("has_merge_ambiguity").notNull().default(0),
+    revision: integer("revision").notNull().default(1),
+    updatedAtMs: integer("updated_at_ms").notNull().default(0),
+    deletedAtMs: integer("deleted_at_ms"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
@@ -567,4 +583,192 @@ export const exerciseHitlVotes = sqliteTable(
     createdAt: integer("created_at").notNull(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.canonicalSlug] })],
+);
+
+// Migration 0021: Granular nutrition diary, Telegram bot linking & Sync v2 changelog
+export const nutritionFoodEntries = sqliteTable(
+  "nutrition_food_entries",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    logDate: text("log_date").notNull(),
+    mealSlot: text("meal_slot").notNull().default("other"),
+    localTimeHhmm: text("local_time_hhmm"),
+    tzOffsetMin: integer("tz_offset_min").notNull().default(180),
+    foodRefType: text("food_ref_type").notNull().default("ad_hoc"),
+    foodRefId: text("food_ref_id"),
+    displayName: text("display_name").notNull(),
+    grams: real("grams").notNull(),
+    weightState: text("weight_state").notNull().default("as_packaged"),
+    yieldFactorApplied: real("yield_factor_applied").notNull().default(1.0),
+    kcal: real("kcal").notNull(),
+    proteinG: real("protein_g").notNull(),
+    fatG: real("fat_g").notNull(),
+    carbsG: real("carbs_g").notNull(),
+    fiberG: real("fiber_g").notNull().default(0),
+    polyolsG: real("polyols_g").notNull().default(0),
+    alcoholG: real("alcohol_g").notNull().default(0),
+    sourceType: text("source_type").notNull(),
+    confidence: real("confidence").notNull(),
+    sigmaKcal: real("sigma_kcal").notNull(),
+    rhoIntra: real("rho_intra").notNull().default(0.35),
+    inputChannel: text("input_channel").notNull(),
+    entryKind: text("entry_kind").notNull().default("item"),
+    telegramChatId: integer("telegram_chat_id"),
+    telegramMessageId: integer("telegram_message_id"),
+    botCardMessageId: integer("bot_card_message_id"),
+    clientMutationId: text("client_mutation_id"),
+    revision: integer("revision").notNull().default(1),
+    createdAtMs: integer("created_at_ms").notNull(),
+    updatedAtMs: integer("updated_at_ms").notNull(),
+    deletedAtMs: integer("deleted_at_ms"),
+  },
+  (t) => [
+    index("idx_nfe_user_date").on(t.userId, t.logDate),
+    index("idx_nfe_tg_msg").on(t.telegramChatId, t.telegramMessageId),
+    index("idx_nfe_bot_card").on(t.telegramChatId, t.botCardMessageId),
+    uniqueIndex("idx_nfe_client_mut").on(t.userId, t.clientMutationId),
+  ],
+);
+
+export const userFoods = sqliteTable(
+  "user_foods",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    normalizedName: text("normalized_name").notNull(),
+    brand: text("brand"),
+    barcodeEan: text("barcode_ean"),
+    defaultState: text("default_state").notNull().default("as_packaged"),
+    defaultPackageG: real("default_package_g"),
+    kcal100: real("kcal_100").notNull(),
+    protein100: real("protein_100").notNull(),
+    fat100: real("fat_100").notNull(),
+    carbs100: real("carbs_100").notNull(),
+    fiber100: real("fiber_100").notNull().default(0),
+    polyols100: real("polyols_100").notNull().default(0),
+    sourceType: text("source_type").notNull().default("label_ocr"),
+    useCount: integer("use_count").notNull().default(1),
+    lastUsedAtMs: integer("last_used_at_ms").notNull(),
+    revision: integer("revision").notNull().default(1),
+    updatedAtMs: integer("updated_at_ms").notNull(),
+    deletedAtMs: integer("deleted_at_ms"),
+  },
+  (t) => [
+    index("idx_user_foods_lookup").on(t.userId, t.normalizedName),
+    index("idx_user_foods_ean").on(t.userId, t.barcodeEan),
+  ],
+);
+
+export const userRecipes = sqliteTable(
+  "user_recipes",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    normalizedName: text("normalized_name").notNull(),
+    totalRawGrams: real("total_raw_grams").notNull(),
+    cookedWeightGrams: real("cooked_weight_grams"),
+    servingsCount: real("servings_count"),
+    kcalTotal: real("kcal_total").notNull(),
+    proteinTotal: real("protein_total").notNull(),
+    fatTotal: real("fat_total").notNull(),
+    carbsTotal: real("carbs_total").notNull(),
+    fiberTotal: real("fiber_total").notNull().default(0),
+    ingredientsJson: text("ingredients_json").notNull(),
+    revision: integer("revision").notNull().default(1),
+    updatedAtMs: integer("updated_at_ms").notNull(),
+    deletedAtMs: integer("deleted_at_ms"),
+  },
+  (t) => [index("idx_user_recipes_name").on(t.userId, t.normalizedName)],
+);
+
+export const telegramLinks = sqliteTable(
+  "telegram_links",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    telegramUserId: integer("telegram_user_id").notNull(),
+    telegramChatId: integer("telegram_chat_id").notNull(),
+    telegramUsername: text("telegram_username"),
+    isShadowOrigin: integer("is_shadow_origin").notNull().default(0),
+    notificationsOptIn: integer("notifications_opt_in").notNull().default(0),
+    reminderLocalHhmm: text("reminder_local_hhmm").default("20:30"),
+    isBotBlocked: integer("is_bot_blocked").notNull().default(0),
+    defaultGrainMode: text("default_grain_mode"),
+    defaultMeatMode: text("default_meat_mode"),
+    linkedAtMs: integer("linked_at_ms").notNull(),
+    revokedAtMs: integer("revoked_at_ms"),
+  },
+  (t) => [
+    uniqueIndex("idx_tg_links_active_tg").on(t.telegramUserId),
+    uniqueIndex("idx_tg_links_active_user").on(t.userId),
+  ],
+);
+
+export const telegramLinkTokens = sqliteTable(
+  "telegram_link_tokens",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    createdAtMs: integer("created_at_ms").notNull(),
+    expiresAtMs: integer("expires_at_ms").notNull(),
+    consumedAtMs: integer("consumed_at_ms"),
+  },
+  (t) => [index("idx_tg_tokens_exp").on(t.expiresAtMs)],
+);
+
+export const telegramProcessedUpdates = sqliteTable(
+  "telegram_processed_updates",
+  {
+    updateId: integer("update_id").primaryKey(),
+    receivedAtMs: integer("received_at_ms").notNull(),
+  },
+  (t) => [index("idx_tg_updates_ts").on(t.receivedAtMs)],
+);
+
+export const nutritionAiUsageLogs = sqliteTable(
+  "nutrition_ai_usage_logs",
+  {
+    id: text("id").primaryKey(),
+    userHash: text("user_hash").notNull(),
+    channel: text("channel").notNull(),
+    providerModel: text("provider_model").notNull(),
+    cacheTier: text("cache_tier").notNull(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    cachedInputTokens: integer("cached_input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    audioSeconds: real("audio_seconds").notNull().default(0),
+    latencyMs: integer("latency_ms").notNull(),
+    verifierStatus: text("verifier_status").notNull(),
+    estimatedCostUsd: real("estimated_cost_usd").notNull().default(0),
+    createdAtMs: integer("created_at_ms").notNull(),
+  },
+  (t) => [
+    index("idx_ai_logs_ts").on(t.createdAtMs),
+    index("idx_ai_logs_user_ts").on(t.userHash, t.createdAtMs),
+  ],
+);
+
+export const nutritionSyncChangelog = sqliteTable(
+  "nutrition_sync_changelog",
+  {
+    seq: integer("seq").primaryKey({ autoIncrement: true }),
+    userId: text("user_id").notNull(),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id").notNull(),
+    updatedAtMs: integer("updated_at_ms").notNull(),
+  },
+  (t) => [index("idx_nsc_user_seq").on(t.userId, t.seq)],
 );
