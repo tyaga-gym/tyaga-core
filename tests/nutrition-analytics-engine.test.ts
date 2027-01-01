@@ -202,14 +202,22 @@ test("computeBodyAssessment evaluates athlete-aware BMI, FFMI, SBD strength, and
   assert.equal(athletic.strengthContext.sbdTotalKg, 420);
   assert.equal(athletic.strengthContext.relativeBw, 5);
   assert.equal(athletic.strengthContext.levelRu, "Продвинутый");
-  assert.equal(athletic.goalPreviews.length, 5);
+  assert.equal(athletic.goalPreviews.length, 6);
   assert.equal(athletic.goalPreviews.filter((g) => g.recommended).length, 1);
 
   const cutOpt = athletic.goalPreviews.find((g) => g.goalMode === "cut")!;
-  const bulkOpt = athletic.goalPreviews.find((g) => g.goalMode === "lean_bulk")!;
-  assert.ok(cutOpt.targetKcal < bulkOpt.targetKcal);
+  const mildCutOpt = athletic.goalPreviews.find((g) => g.goalMode === "mild_cut")!;
+  const leanBulkOpt = athletic.goalPreviews.find((g) => g.goalMode === "lean_bulk")!;
+  const bulkOpt = athletic.goalPreviews.find((g) => g.goalMode === "bulk")!;
+  // Logical monotonic ordering: cut loses faster than mild_cut; bulk gains faster than lean_bulk
+  assert.ok(cutOpt.weeklyRateKg < mildCutOpt.weeklyRateKg);
+  assert.ok(cutOpt.targetKcal < mildCutOpt.targetKcal);
+  assert.ok(leanBulkOpt.weeklyRateKg > 0 && bulkOpt.weeklyRateKg > leanBulkOpt.weeklyRateKg);
+  assert.ok(bulkOpt.targetKcal > leanBulkOpt.targetKcal);
   assert.ok(cutOpt.proteinG >= 150);
-  assert.ok(bulkOpt.weeklyRateKg > 0);
+  for (const opt of athletic.goalPreviews) {
+    assert.equal(opt.proteinG * 4 + opt.fatG * 9 + opt.carbsG * 4, opt.targetKcal);
+  }
   assert.doesNotMatch(athletic.bmiNoteRu, /диагноз|ожирение|болезнь/i);
 
   // 2. Lean athlete -> recommends lean_bulk

@@ -12,7 +12,7 @@ export type BiologicalSex = "male" | "female";
 export type TrainingLevel = "novice" | "intermediate" | "advanced";
 export type NeatLevel = "sedentary" | "light" | "moderate" | "active" | "very_active";
 export type FfmFormula = "janmahasatian" | "boer";
-export type GoalMode = "lean_bulk" | "recomp" | "maintenance" | "mini_cut" | "cut";
+export type GoalMode = "bulk" | "lean_bulk" | "recomp" | "maintenance" | "mild_cut" | "mini_cut" | "cut";
 export type DupDayType = "legs" | "push" | "pull" | "rest" | "deload";
 export type EngineMode = "pro" | "lite";
 export type TdeeStatus =
@@ -233,6 +233,17 @@ export const NEAT_BASE_PAL: Readonly<Record<NeatLevel, number>> = {
 };
 
 export const PHASE_CONFIG: Readonly<Record<GoalMode, NutritionPhaseConfig>> = {
+  bulk: {
+    ratePctByLevel: { novice: 0.65, intermediate: 0.50, advanced: 0.35 },
+    kcalPerKg: 5800,
+    deltaBounds: [280, 680],
+    maxWeeks: 20,
+    proteinPerKgFfm: 2.0,
+    fatMinPerKgRef: 0.70,
+    fatMinPct: 0.22,
+    fatTargetPct: 0.27,
+    fatMaxPerKgRef: 1.15,
+  },
   lean_bulk: {
     ratePctByLevel: { novice: 0.40, intermediate: 0.25, advanced: 0.15 },
     kcalPerKg: 5800,
@@ -265,6 +276,17 @@ export const PHASE_CONFIG: Readonly<Record<GoalMode, NutritionPhaseConfig>> = {
     fatMinPct: 0.20,
     fatTargetPct: 0.25,
     fatMaxPerKgRef: 1.00,
+  },
+  mild_cut: {
+    ratePctByLevel: { novice: -0.45, intermediate: -0.35, advanced: -0.30 },
+    kcalPerKg: 7900,
+    deltaBounds: [-420, -180],
+    maxWeeks: 20,
+    proteinPerKgFfm: 2.45,
+    fatMinPerKgRef: 0.65,
+    fatMinPct: 0.20,
+    fatTargetPct: 0.23,
+    fatMaxPerKgRef: 0.92,
   },
   mini_cut: {
     ratePctByLevel: { novice: -1.10, intermediate: -1.00, advanced: -0.85 },
@@ -1161,7 +1183,11 @@ export class MacroPeriodizer {
       dayType === "deload" &&
       adaptiveTdeeKcal !== undefined &&
       adaptiveTdeeKcal !== null &&
-      (goalMode === "cut" || goalMode === "mini_cut" || goalMode === "lean_bulk")
+      (goalMode === "cut" ||
+        goalMode === "mild_cut" ||
+        goalMode === "mini_cut" ||
+        goalMode === "lean_bulk" ||
+        goalMode === "bulk")
     ) {
       baseKcal = roundTo(adaptiveTdeeKcal, 10);
     }
@@ -1251,7 +1277,7 @@ export class MacroPeriodizer {
       }
       carbsG = rounded4[dayType];
     } else {
-      carbsG = roundTo(baseCarbsG, 5);
+      carbsG = Math.max(50, Math.round(baseCarbsG));
     }
 
     const actualKcal = Math.round(proteinG * 4 + fatG * 9 + carbsG * 4);
@@ -1456,9 +1482,11 @@ function defaultStorage(): StorageLike | null {
 }
 
 const VALID_GOAL_MODES = new Set<GoalMode>([
+  "bulk",
   "lean_bulk",
   "recomp",
   "maintenance",
+  "mild_cut",
   "mini_cut",
   "cut",
 ]);

@@ -655,32 +655,49 @@ export interface BodyAssessment {
 const GOAL_LABELS_RU: Readonly<Record<GoalMode, { label: string; tag: string; desc: string }>> = {
   cut: {
     label: "Сушка",
-    tag: "−15% · сохранение силы",
-    desc: "Устойчивое снижение жира с высоким белком и минимумом потерь в рабочих весах.",
+    tag: "−18% · классика",
+    desc: "Полноценное снижение жира с высоким белком и сохранением рабочих весов на 8–16 недель.",
+  },
+  mild_cut: {
+    label: "Лёгкая сушка",
+    tag: "−10% · мягкий темп",
+    desc: "Комфортный небольшой дефицит без голода и просадки энергии на тренировках.",
   },
   mini_cut: {
-    label: "Мини-сушка",
-    tag: "−20% · 4–6 недель",
-    desc: "Короткий сфокусированный дефицит для быстрой разгрузки между фазами набора.",
-  },
-  maintenance: {
-    label: "Поддержание",
-    tag: "Ровный баланс",
-    desc: "Удержание текущего веса, восстановление сил и стабилизация метаболизма.",
+    label: "Экспресс-сушка",
+    tag: "−25% · 4–6 недель",
+    desc: "Короткий интенсивный рывок на 4–6 недель с максимальным белком между фазами набора.",
   },
   recomp: {
     label: "Рекомпозиция",
     tag: "Мышцы + рельеф",
-    desc: "Постепенное улучшение состава тела при стабильном весе и высоком белке.",
+    desc: "Постепенное улучшение состава тела при стабильном весе и повышенном белке.",
+  },
+  maintenance: {
+    label: "Поддержание",
+    tag: "Ровный баланс",
+    desc: "Удержание текущего веса, восстановление сил и точная калибровка реального расхода.",
   },
   lean_bulk: {
+    label: "Набор сухой массы",
+    tag: "+9% · минимум жира",
+    desc: "Аккуратный чистый профицит для качественного роста мышц без лишнего жира.",
+  },
+  bulk: {
     label: "Набор массы",
-    tag: "+10% · чистый профицит",
-    desc: "Контролируемый рост мышц и силовых показателей без лишнего набора жира.",
+    tag: "+16% · сила и объём",
+    desc: "Активный профицит калорий и углеводов для быстрого роста мышечной массы и силовых.",
   },
 };
 
-const GOAL_PREVIEW_ORDER: readonly GoalMode[] = ["cut", "mini_cut", "maintenance", "recomp", "lean_bulk"];
+const GOAL_PREVIEW_ORDER: readonly GoalMode[] = [
+  "cut",
+  "mild_cut",
+  "recomp",
+  "maintenance",
+  "lean_bulk",
+  "bulk",
+];
 
 /**
  * Computes athlete-aware BMI, Janmahasatian FFM, normalized FFMI, strength tier context,
@@ -800,35 +817,39 @@ export function computeBodyAssessment(input: {
   let recommendedGoal: GoalMode;
   let recommendationReasonRu: string;
 
-  if (bmi < 19.5 || (isMale ? bf <= 12.5 : bf <= 20.5)) {
+  if (bmi < 18.8) {
+    recommendedGoal = "bulk";
+    recommendationReasonRu =
+      "Масса ниже комфортной базы — активный профицит (+16%) с высоким объёмом углеводов ускорит рост силы и мышц.";
+  } else if (bmi < 20.0 || (isMale ? bf <= 12.5 : bf <= 20.5)) {
     recommendedGoal = "lean_bulk";
     recommendationReasonRu =
-      "Небольшой процент жира и запас по массе — чистый контролируемый набор (+10%) даст лучший прирост силы и мышц.";
+      "Небольшой процент жира и запас по массе — набор сухой массы (+9%) даст качественный прирост силы и мышц без лишнего жира.";
   } else if (bmi >= 28.0 && !highMuscle) {
     recommendedGoal = "cut";
     recommendationReasonRu =
-      "Спокойная сушка (−15%) с высоким белком снизит жировую массу при сохранении рабочих весов.";
+      "Классическая сушка (−18%) с высоким белком снизит жировую массу при сохранении рабочих весов.";
   } else if (isMale ? bf >= 22.5 : bf >= 30.5) {
     recommendedGoal = effectiveLevel === "novice" ? "recomp" : "cut";
     recommendationReasonRu =
       effectiveLevel === "novice"
         ? "На текущем этапе отлично сработает рекомпозиция: можно одновременно укреплять силовые и плавно улучшать состав тела."
-        : "Оценка состава тела указывает на запас для плавной сушки (−15%) перед следующей фазой набора.";
+        : "Оценка состава тела указывает на запас для классической сушки (−18%) перед следующей фазой набора.";
   } else if (isMale ? bf >= 17.5 : bf >= 25.5) {
-    recommendedGoal = effectiveLevel === "advanced" ? "mini_cut" : "recomp";
+    recommendedGoal = effectiveLevel === "advanced" ? "mild_cut" : "recomp";
     recommendationReasonRu =
       effectiveLevel === "advanced"
-        ? "Короткая мини-сушка (4–6 недель) быстро обновит форму без глубокой адаптации обмена."
+        ? "Лёгкая сушка (−10%) мягко освежит форму без просадки силовых и глубокой усталости."
         : "Комфортная середина: рекомпозиция позволит растить силу и постепенно убирать лишнее без жёстких ограничений.";
   } else {
     recommendedGoal = workoutsLast28d >= 6 || effectiveLevel !== "novice" ? "lean_bulk" : "maintenance";
     recommendationReasonRu =
       recommendedGoal === "lean_bulk"
-        ? "Отличная атлетическая база и регулярные тренировки — чистый набор (+10%) даст стабильный прогресс в зале."
+        ? "Отличная атлетическая база и регулярные тренировки — набор сухой массы (+9%) даст стабильный прогресс в зале."
         : "Сбалансированная форма — поддержание закрепит привычки и откалибрует точный расход TDEE.";
   }
 
-  // Build exact kcal + macro preview for all 5 goal options
+  // Build exact kcal + macro preview for all 6 strategy options
   const periodizer = new MacroPeriodizer();
   const sessionsWk = profile.weeklyTrainingSessions ?? 4;
   const netDailyEeeKcal = (3.2 * est.ffmKg * sessionsWk) / 7;
@@ -861,6 +882,10 @@ export function computeBodyAssessment(input: {
       baseTdee,
       false,
     );
+    const proteinG = Math.round(macros.proteinG);
+    const fatG = Math.round(macros.fatG);
+    const carbsG = Math.round(macros.carbsG);
+    const exactKcal = proteinG * 4 + fatG * 9 + carbsG * 4;
     const weeklyRateKg = Math.round(((targetRatePct / 100) * profile.weightKg) * 100) / 100;
     const weeklyRateLabelRu =
       Math.abs(weeklyRateKg) < 0.05
@@ -872,12 +897,12 @@ export function computeBodyAssessment(input: {
       labelRu: GOAL_LABELS_RU[mode].label,
       shortTagRu: GOAL_LABELS_RU[mode].tag,
       summaryRu: GOAL_LABELS_RU[mode].desc,
-      targetKcal,
-      deltaFromTdeeKcal: Math.round(targetKcal - baseTdee),
-      proteinG: Math.round(macros.proteinG),
-      fatG: Math.round(macros.fatG),
-      carbsG: Math.round(macros.carbsG),
-      fiberG: Math.max(25, Math.round((targetKcal / 1000) * 14)),
+      targetKcal: exactKcal,
+      deltaFromTdeeKcal: Math.round(exactKcal - baseTdee),
+      proteinG,
+      fatG,
+      carbsG,
+      fiberG: Math.max(25, Math.round((exactKcal / 1000) * 14)),
       weeklyRateKg,
       weeklyRateLabelRu,
       recommended: mode === recommendedGoal,
