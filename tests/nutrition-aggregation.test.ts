@@ -7,7 +7,7 @@ import {
   resolveLocalLogDate,
 } from "../src/domain/NutritionAggregation";
 import type { FoodEntry } from "../src/domain/NutritionVerifier";
-import type { Workout } from "../src/lib/types";
+import type { Routine, Workout } from "../src/lib/types";
 
 function makeEntry(overrides: Partial<FoodEntry> & { id: string; kcal: number }): FoodEntry {
   const sigmaKcal = overrides.sigmaKcal ?? overrides.kcal * 0.25;
@@ -183,4 +183,38 @@ test("classifyTrainingDayFromWorkouts honors deload priority and detects legs/pu
     ],
   } as unknown as Workout;
   assert.equal(classifyTrainingDayFromWorkouts("2027-01-01", [legWorkout], [], false), "legs");
+});
+
+test("classifyTrainingDayFromWorkouts uses canonical Monday=0 TrainingCalendar schedule and occurrenceOverrides", () => {
+  // 2027-01-04 is Monday -> weekday 0 in TrainingCalendar (getUTCDay() would return 1!)
+  const mondayPullRoutine = {
+    id: "r_pull",
+    name: "Спина и бицепс",
+    days: [0],
+    occurrenceOverrides: [
+      { from: "2027-01-11" }, // skipped Monday
+      { from: "2027-01-18", to: "2027-01-19" }, // moved Monday -> Tuesday
+    ],
+    exercises: [
+      {
+        exerciseId: "row",
+        sets: [
+          { weight: 80, reps: 8 },
+          { weight: 80, reps: 8 },
+          { weight: 80, reps: 8 },
+          { weight: 80, reps: 8 },
+        ],
+      },
+    ],
+  } as unknown as Routine;
+
+  // Monday 2027-01-04 -> pull
+  assert.equal(classifyTrainingDayFromWorkouts("2027-01-04", [], [mondayPullRoutine], false), "pull");
+  // Tuesday 2027-01-05 -> rest
+  assert.equal(classifyTrainingDayFromWorkouts("2027-01-05", [], [mondayPullRoutine], false), "rest");
+  // Skipped Monday 2027-01-11 -> rest
+  assert.equal(classifyTrainingDayFromWorkouts("2027-01-11", [], [mondayPullRoutine], false), "rest");
+  // Moved Monday 2027-01-18 -> rest; target Tuesday 2027-01-19 -> pull
+  assert.equal(classifyTrainingDayFromWorkouts("2027-01-18", [], [mondayPullRoutine], false), "rest");
+  assert.equal(classifyTrainingDayFromWorkouts("2027-01-19", [], [mondayPullRoutine], false), "pull");
 });

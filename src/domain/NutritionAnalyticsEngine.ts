@@ -13,6 +13,7 @@ import type { Workout } from "../lib/types";
 import {
   AdaptiveTdeeEstimator,
   MacroPeriodizer,
+  PHASE_CONFIG,
   type BiologicalSex,
   type BodyweightEntry,
   type DailyNutritionLog,
@@ -599,5 +600,316 @@ export function buildCrossDomainNutritionAnalytics(input: {
       leverageTipRu,
     },
     priorityInsights: filteredInsights,
+  };
+}
+
+// ============================================================================
+// BODY & STRENGTH ASSESSMENT + GOAL PREVIEW ENGINE (Epistemic Humility, Zero-Deps)
+// ============================================================================
+
+export interface GoalPreviewOption {
+  goalMode: GoalMode;
+  labelRu: string;
+  shortTagRu: string;
+  summaryRu: string;
+  targetKcal: number;
+  deltaFromTdeeKcal: number;
+  proteinG: number;
+  fatG: number;
+  carbsG: number;
+  fiberG: number;
+  weeklyRateKg: number;
+  weeklyRateLabelRu: string;
+  recommended: boolean;
+}
+
+export interface BodyAssessment {
+  bmi: number;
+  bmiPositionPct: number;
+  bmiZone: "underweight" | "normal" | "athletic_high" | "overweight" | "high";
+  bmiLabelRu: string;
+  bmiNoteRu: string;
+  ffmKg: number;
+  estimatedBfPct: number;
+  ffmi: number;
+  normalizedFfmi: number;
+  ffmiTierRu: string;
+  priorTdeeKcal: number;
+  bmrKcal: number;
+  strengthContext: {
+    sbdTotalKg: number;
+    relativeBw: number | null;
+    squatE1rmKg: number | null;
+    benchE1rmKg: number | null;
+    deadliftE1rmKg: number | null;
+    workoutsLast28d: number;
+    levelRu: string;
+    summaryRu: string;
+  };
+  recommendedGoal: GoalMode;
+  recommendedLabelRu: string;
+  recommendationReasonRu: string;
+  goalPreviews: GoalPreviewOption[];
+}
+
+const GOAL_LABELS_RU: Readonly<Record<GoalMode, { label: string; tag: string; desc: string }>> = {
+  cut: {
+    label: "Сушка",
+    tag: "−15% · сохранение силы",
+    desc: "Устойчивое снижение жира с высоким белком и минимумом потерь в рабочих весах.",
+  },
+  mini_cut: {
+    label: "Мини-сушка",
+    tag: "−20% · 4–6 недель",
+    desc: "Короткий сфокусированный дефицит для быстрой разгрузки между фазами набора.",
+  },
+  maintenance: {
+    label: "Поддержание",
+    tag: "Ровный баланс",
+    desc: "Удержание текущего веса, восстановление сил и стабилизация метаболизма.",
+  },
+  recomp: {
+    label: "Рекомпозиция",
+    tag: "Мышцы + рельеф",
+    desc: "Постепенное улучшение состава тела при стабильном весе и высоком белке.",
+  },
+  lean_bulk: {
+    label: "Набор массы",
+    tag: "+10% · чистый профицит",
+    desc: "Контролируемый рост мышц и силовых показателей без лишнего набора жира.",
+  },
+};
+
+const GOAL_PREVIEW_ORDER: readonly GoalMode[] = ["cut", "mini_cut", "maintenance", "recomp", "lean_bulk"];
+
+/**
+ * Computes athlete-aware BMI, Janmahasatian FFM, normalized FFMI, strength tier context,
+ * a non-diagnostic recommended nutrition phase, and exact kcal/macro previews for all 5 goals.
+ */
+export function computeBodyAssessment(input: {
+  profile: NutritionProfile;
+  tdeeKcal?: number | null;
+  sbdTotalKg?: number;
+  squatE1rmKg?: number | null;
+  benchE1rmKg?: number | null;
+  deadliftE1rmKg?: number | null;
+  workoutsLast28d?: number;
+}): BodyAssessment {
+  const { profile } = input;
+  const est = new AdaptiveTdeeEstimator().estimatePriorTdee(profile);
+  const baseTdee = Math.round(
+    input.tdeeKcal && Number.isFinite(input.tdeeKcal) && input.tdeeKcal >= 1100
+      ? input.tdeeKcal
+      : est.priorTdeeKcal,
+  );
+
+  const heightM = Math.max(1.2, Math.min(2.4, profile.heightCm / 100));
+  const bmi = Math.round((profile.weightKg / (heightM * heightM)) * 10) / 10;
+  // Map BMI 16..34 onto 0..100% visual gauge
+  const bmiPositionPct = Math.round(Math.max(2, Math.min(98, ((bmi - 16) / 18) * 100)));
+
+  const ffmi = Math.round((est.ffmKg / (heightM * heightM)) * 10) / 10;
+  const normalizedFfmi = Math.round((ffmi + 6.1 * (1.8 - heightM)) * 10) / 10;
+
+  const isMale = profile.sex === "male";
+  const highMuscle = isMale ? normalizedFfmi >= 21.0 : normalizedFfmi >= 17.5;
+  const ffmiTierRu = isMale
+    ? normalizedFfmi >= 23.0
+      ? "Высокая мышечная база"
+      : normalizedFfmi >= 20.5
+        ? "Атлетическая база"
+        : normalizedFfmi >= 18.5
+          ? "Средняя база"
+          : "Начальная база"
+    : normalizedFfmi >= 19.0
+      ? "Высокая мышечная база"
+      : normalizedFfmi >= 16.5
+        ? "Атлетическая база"
+        : normalizedFfmi >= 14.5
+          ? "Средняя база"
+          : "Начальная база";
+
+  let bmiZone: BodyAssessment["bmiZone"];
+  let bmiLabelRu: string;
+  let bmiNoteRu: string;
+  if (bmi < 18.5) {
+    bmiZone = "underweight";
+    bmiLabelRu = "Ниже нормы (<18.5)";
+    bmiNoteRu = "Масса ниже базового диапазона — для роста силы и мышц лучше комфортный профицит.";
+  } else if (bmi < 25.0) {
+    bmiZone = "normal";
+    bmiLabelRu = "Норма (18.5–24.9)";
+    bmiNoteRu = "Комфортный диапазон для силовых тренировок: можно гибко выбирать набор, рекомпозицию или поддержание.";
+  } else if (bmi < 27.5 && highMuscle) {
+    bmiZone = "athletic_high";
+    bmiLabelRu = "Выше 25 · атлетический";
+    bmiNoteRu = `Для силового атлета ИМТ часто завышен из-за мышечной массы (расчётный FFMI ${normalizedFfmi}) — ориентируйся на форму, динамику силы и тренд веса.`;
+  } else if (bmi < 30.0) {
+    bmiZone = "overweight";
+    bmiLabelRu = "Повышен (25–29.9)";
+    bmiNoteRu =
+      highMuscle
+        ? `Часть массы приходится на мышцы (FFMI ${normalizedFfmi}), но умеренный дефицит или рекомпозиция улучшат соотношение силы к весу.`
+        : "Умеренное снижение жировой массы улучшит выносливость, восстановление и относительную силу.";
+  } else {
+    bmiZone = "high";
+    bmiLabelRu = "Высокий (30+)";
+    bmiNoteRu = "Оптимален спокойный устойчивый дефицит с высоким белком и силовыми тренировками (не медицинская оценка).";
+  }
+
+  // Strength context from real Tyaga workouts
+  const sbdTotalKg = Math.max(0, Math.round((input.sbdTotalKg ?? 0) * 10) / 10);
+  const relativeBw =
+    sbdTotalKg > 0 && profile.weightKg > 0
+      ? Math.round((sbdTotalKg / profile.weightKg) * 100) / 100
+      : null;
+  const workoutsLast28d = Math.max(0, Math.round(input.workoutsLast28d ?? 0));
+
+  let levelRu = "Базовый";
+  let effectiveLevel: NutritionProfile["trainingLevel"] = profile.trainingLevel ?? "intermediate";
+  if (relativeBw !== null) {
+    const advThresh = isMale ? 4.5 : 3.2;
+    const intThresh = isMale ? 3.2 : 2.2;
+    if (relativeBw >= advThresh) {
+      levelRu = "Продвинутый";
+      effectiveLevel = "advanced";
+    } else if (relativeBw >= intThresh) {
+      levelRu = "Уверенный средний";
+      effectiveLevel = "intermediate";
+    } else {
+      levelRu = "Развивающийся";
+      effectiveLevel = "novice";
+    }
+  } else if (workoutsLast28d >= 12) {
+    levelRu = "Регулярный";
+    effectiveLevel = "intermediate";
+  } else if (workoutsLast28d > 0) {
+    levelRu = "В ритме";
+    effectiveLevel = "novice";
+  }
+
+  const strengthSummaryRu =
+    sbdTotalKg > 0 && relativeBw !== null
+      ? `Тотал ~${Math.round(sbdTotalKg)} кг (${relativeBw.toFixed(2)}× веса тела) · ${workoutsLast28d} трен. за 28 дней`
+      : workoutsLast28d > 0
+        ? `${workoutsLast28d} тренировок за 28 дней · расчётные 1ПМ появятся после записей приседа, жима и тяги`
+        : "Пока нет записанных тренировок — расчёт опирается на выбранную частоту занятий";
+
+  // Evidence-based goal recommendation (epistemic humility: user can always override)
+  const bf = est.estimatedBfPct;
+  let recommendedGoal: GoalMode;
+  let recommendationReasonRu: string;
+
+  if (bmi < 19.5 || (isMale ? bf <= 12.5 : bf <= 20.5)) {
+    recommendedGoal = "lean_bulk";
+    recommendationReasonRu =
+      "Небольшой процент жира и запас по массе — чистый контролируемый набор (+10%) даст лучший прирост силы и мышц.";
+  } else if (bmi >= 28.0 && !highMuscle) {
+    recommendedGoal = "cut";
+    recommendationReasonRu =
+      "Спокойная сушка (−15%) с высоким белком снизит жировую массу при сохранении рабочих весов.";
+  } else if (isMale ? bf >= 22.5 : bf >= 30.5) {
+    recommendedGoal = effectiveLevel === "novice" ? "recomp" : "cut";
+    recommendationReasonRu =
+      effectiveLevel === "novice"
+        ? "На текущем этапе отлично сработает рекомпозиция: можно одновременно укреплять силовые и плавно улучшать состав тела."
+        : "Оценка состава тела указывает на запас для плавной сушки (−15%) перед следующей фазой набора.";
+  } else if (isMale ? bf >= 17.5 : bf >= 25.5) {
+    recommendedGoal = effectiveLevel === "advanced" ? "mini_cut" : "recomp";
+    recommendationReasonRu =
+      effectiveLevel === "advanced"
+        ? "Короткая мини-сушка (4–6 недель) быстро обновит форму без глубокой адаптации обмена."
+        : "Комфортная середина: рекомпозиция позволит растить силу и постепенно убирать лишнее без жёстких ограничений.";
+  } else {
+    recommendedGoal = workoutsLast28d >= 6 || effectiveLevel !== "novice" ? "lean_bulk" : "maintenance";
+    recommendationReasonRu =
+      recommendedGoal === "lean_bulk"
+        ? "Отличная атлетическая база и регулярные тренировки — чистый набор (+10%) даст стабильный прогресс в зале."
+        : "Сбалансированная форма — поддержание закрепит привычки и откалибрует точный расход TDEE.";
+  }
+
+  // Build exact kcal + macro preview for all 5 goal options
+  const periodizer = new MacroPeriodizer();
+  const sessionsWk = profile.weeklyTrainingSessions ?? 4;
+  const netDailyEeeKcal = (3.2 * est.ffmKg * sessionsWk) / 7;
+
+  const goalPreviews: GoalPreviewOption[] = GOAL_PREVIEW_ORDER.map((mode) => {
+    const cfg = PHASE_CONFIG[mode];
+    const targetRatePct = cfg.ratePctByLevel[effectiveLevel];
+    let rawGoalDelta = ((targetRatePct / 100) * profile.weightKg * cfg.kcalPerKg) / 7;
+    if (mode === "recomp") {
+      const bfCut = isMale ? 16.0 : 25.0;
+      rawGoalDelta = est.estimatedBfPct > bfCut ? -150 : 0;
+    }
+    const goalDelta = Math.max(cfg.deltaBounds[0], Math.min(cfg.deltaBounds[1], rawGoalDelta));
+    const eaFactor = isMale
+      ? mode === "mini_cut"
+        ? 22.0
+        : 25.0
+      : mode === "mini_cut"
+        ? 27.0
+        : 30.0;
+    const safetyFloorKcal = Math.ceil(Math.max(eaFactor * est.ffmKg + netDailyEeeKcal, 0.95 * est.bmrKcal, isMale ? 1500 : 1200) / 10) * 10;
+    const targetKcal = Math.max(safetyFloorKcal, Math.round((baseTdee + goalDelta) / 10) * 10);
+    const macros = periodizer.allocateDailyMacros(
+      targetKcal,
+      profile.weightKg,
+      est.ffmKg,
+      profile.sex,
+      mode,
+      "push",
+      baseTdee,
+      false,
+    );
+    const weeklyRateKg = Math.round(((targetRatePct / 100) * profile.weightKg) * 100) / 100;
+    const weeklyRateLabelRu =
+      Math.abs(weeklyRateKg) < 0.05
+        ? "Стабильный вес"
+        : `${weeklyRateKg > 0 ? "+" : ""}${weeklyRateKg.toFixed(2)} кг/нед`;
+
+    return {
+      goalMode: mode,
+      labelRu: GOAL_LABELS_RU[mode].label,
+      shortTagRu: GOAL_LABELS_RU[mode].tag,
+      summaryRu: GOAL_LABELS_RU[mode].desc,
+      targetKcal,
+      deltaFromTdeeKcal: Math.round(targetKcal - baseTdee),
+      proteinG: Math.round(macros.proteinG),
+      fatG: Math.round(macros.fatG),
+      carbsG: Math.round(macros.carbsG),
+      fiberG: Math.max(25, Math.round((targetKcal / 1000) * 14)),
+      weeklyRateKg,
+      weeklyRateLabelRu,
+      recommended: mode === recommendedGoal,
+    };
+  });
+
+  return {
+    bmi,
+    bmiPositionPct,
+    bmiZone,
+    bmiLabelRu,
+    bmiNoteRu,
+    ffmKg: Math.round(est.ffmKg * 10) / 10,
+    estimatedBfPct: Math.round(est.estimatedBfPct * 10) / 10,
+    ffmi,
+    normalizedFfmi,
+    ffmiTierRu,
+    priorTdeeKcal: Math.round(est.priorTdeeKcal),
+    bmrKcal: Math.round(est.bmrKcal),
+    strengthContext: {
+      sbdTotalKg,
+      relativeBw,
+      squatE1rmKg: input.squatE1rmKg ?? null,
+      benchE1rmKg: input.benchE1rmKg ?? null,
+      deadliftE1rmKg: input.deadliftE1rmKg ?? null,
+      workoutsLast28d,
+      levelRu,
+      summaryRu: strengthSummaryRu,
+    },
+    recommendedGoal,
+    recommendedLabelRu: GOAL_LABELS_RU[recommendedGoal].label,
+    recommendationReasonRu,
+    goalPreviews,
   };
 }

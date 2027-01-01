@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildCrossDomainNutritionAnalytics,
   buildDynamicDayBudget,
+  computeBodyAssessment,
   detectScheduleMismatch,
 } from "../src/domain/NutritionAnalyticsEngine";
 
@@ -171,4 +172,81 @@ test("buildCrossDomainNutritionAnalytics produces 5 clean blocks with epistemic 
     assert.ok(ins.confidence >= 0.45);
     assert.doesNotMatch(ins.bodyRu, /кортизол|тестостерон|тендинит|диагноз|перетренированность ЦНС/i);
   }
+});
+
+test("computeBodyAssessment evaluates athlete-aware BMI, FFMI, SBD strength, and all 5 goal previews", () => {
+  // 1. Muscular lifter: 178cm, 84kg -> BMI 26.5, high FFMI -> athletic_high or overweight with FFMI context
+  const athletic = computeBodyAssessment({
+    profile: {
+      sex: "male",
+      ageYears: 27,
+      heightCm: 178,
+      weightKg: 84,
+      bodyFatPct: 14,
+      ffmFormula: "janmahasatian",
+      neatLevel: "moderate",
+      weeklyTrainingSessions: 4,
+      trainingLevel: "intermediate",
+      longLevers: false,
+    },
+    tdeeKcal: 2850,
+    sbdTotalKg: 420,
+    squatE1rmKg: 150,
+    benchE1rmKg: 110,
+    deadliftE1rmKg: 160,
+    workoutsLast28d: 14,
+  });
+  assert.equal(athletic.bmi, 26.5);
+  assert.equal(athletic.bmiZone, "athletic_high");
+  assert.ok(athletic.normalizedFfmi >= 21.5);
+  assert.equal(athletic.strengthContext.sbdTotalKg, 420);
+  assert.equal(athletic.strengthContext.relativeBw, 5);
+  assert.equal(athletic.strengthContext.levelRu, "Продвинутый");
+  assert.equal(athletic.goalPreviews.length, 5);
+  assert.equal(athletic.goalPreviews.filter((g) => g.recommended).length, 1);
+
+  const cutOpt = athletic.goalPreviews.find((g) => g.goalMode === "cut")!;
+  const bulkOpt = athletic.goalPreviews.find((g) => g.goalMode === "lean_bulk")!;
+  assert.ok(cutOpt.targetKcal < bulkOpt.targetKcal);
+  assert.ok(cutOpt.proteinG >= 150);
+  assert.ok(bulkOpt.weeklyRateKg > 0);
+  assert.doesNotMatch(athletic.bmiNoteRu, /диагноз|ожирение|болезнь/i);
+
+  // 2. Lean athlete -> recommends lean_bulk
+  const lean = computeBodyAssessment({
+    profile: {
+      sex: "male",
+      ageYears: 23,
+      heightCm: 182,
+      weightKg: 66,
+      bodyFatPct: 11,
+      ffmFormula: "janmahasatian",
+      neatLevel: "moderate",
+      weeklyTrainingSessions: 4,
+      trainingLevel: "novice",
+      longLevers: false,
+    },
+    workoutsLast28d: 10,
+  });
+  assert.equal(lean.recommendedGoal, "lean_bulk");
+
+  // 3. Higher bodyfat intermediate -> recommends cut
+  const highBf = computeBodyAssessment({
+    profile: {
+      sex: "male",
+      ageYears: 34,
+      heightCm: 175,
+      weightKg: 98,
+      bodyFatPct: 28,
+      ffmFormula: "janmahasatian",
+      neatLevel: "sedentary",
+      weeklyTrainingSessions: 3,
+      trainingLevel: "intermediate",
+      longLevers: false,
+    },
+    sbdTotalKg: 340,
+    workoutsLast28d: 8,
+  });
+  assert.equal(highBf.recommendedGoal, "cut");
+  assert.ok(highBf.goalPreviews.find((g) => g.goalMode === "cut")?.recommended);
 });

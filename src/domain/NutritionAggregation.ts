@@ -12,6 +12,7 @@ import { addCalendarDays } from "../lib/calendar";
 import { exerciseForEntry } from "../lib/catalog";
 import type { Routine, Workout } from "../lib/types";
 import type { DupDayType } from "./AdaptiveNutritionEngine";
+import { TrainingCalendar } from "./TrainingCalendar";
 import type {
   DailyNutritionAggregate,
   DayCompletionStatus,
@@ -260,25 +261,23 @@ export function classifyTrainingDayFromWorkouts(
       }
     }
   } else {
-    // Fallback to routine scheduled on same weekday when no workout logged yet
-    const [y, m, d] = dateIso.split("-").map(Number);
-    const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun..6=Sat
-    const planned = routines.find((r) => {
-      const days = (r as { days?: number[] }).days;
-      return Array.isArray(days) && days.includes(weekday);
-    });
-    if (!planned) return "rest";
-    for (const item of planned.exercises ?? []) {
-      const plannedSets = Math.max(1, (item.sets ?? []).length || 3);
-      workingSetsTotal += plannedSets;
-      const ex = exerciseForEntry(item);
-      const name = ex?.name ?? "";
-      const heavyBonus = HEAVY_LEG_PATTERNS.test(name) ? 1.2 : 1.0;
-      for (const zone of ex?.primary ?? []) {
-        addZoneScore(zone, plannedSets * 1.0 * (LEG_ZONES.has(zone) ? heavyBonus : 1.0));
-      }
-      for (const zone of ex?.secondary ?? []) {
-        addZoneScore(zone, plannedSets * 0.35 * (LEG_ZONES.has(zone) ? heavyBonus : 1.0));
+    // Use canonical TrainingCalendar (Monday=0..Sunday=6, 8-day cycles & occurrence overrides)
+    const scheduled = TrainingCalendar.onDate(routines, dateIso);
+    const plannedList = scheduled.map((s) => s.routine);
+    if (plannedList.length === 0) return "rest";
+    for (const planned of plannedList) {
+      for (const item of planned.exercises ?? []) {
+        const plannedSets = Math.max(1, (item.sets ?? []).length || 3);
+        workingSetsTotal += plannedSets;
+        const ex = exerciseForEntry(item);
+        const name = ex?.name ?? "";
+        const heavyBonus = HEAVY_LEG_PATTERNS.test(name) ? 1.2 : 1.0;
+        for (const zone of ex?.primary ?? []) {
+          addZoneScore(zone, plannedSets * 1.0 * (LEG_ZONES.has(zone) ? heavyBonus : 1.0));
+        }
+        for (const zone of ex?.secondary ?? []) {
+          addZoneScore(zone, plannedSets * 0.35 * (LEG_ZONES.has(zone) ? heavyBonus : 1.0));
+        }
       }
     }
   }
