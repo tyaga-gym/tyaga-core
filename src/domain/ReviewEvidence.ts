@@ -4,7 +4,9 @@ import type { Routine, SetEntry, WorkoutExercise } from "../lib/types";
 import { AUDITED_REGIONS, EXERCISE_PROFILES_V3, REGION_META, type AuditedHypertrophyRegion as Region } from "./BiomechanicsCatalogV3";
 import { ExecutionIdentity } from "./ExecutionIdentity";
 import { regionsFor, setExecutionWeight, volumeEntry } from "./RegionalVolume";
-import { reviewLength } from "./ReviewLength";
+import { positionKey, positionLabel, reviewLength } from "./ReviewLength";
+import { mechanicalPairs, mechanicalProfile, type MechanicalProfile } from "./MechanicalPairs";
+export { positionKey } from "./ReviewLength";
 import { fitCue } from "./ExerciseFitCues";
 import type { BiomechanicsProfile } from "./BiomechanicsProfile";
 
@@ -24,7 +26,6 @@ export type ReviewLine = {
 export type ReviewGroup = { rows: ReviewLine[]; sameSession: boolean; total: number; regions: Region[] };
 
 export const workRows = (entry: WorkoutExercise) => entry.sets.filter(s => !s.warmup && !s.droppedBy && !s.laidV2?.suppressed);
-export const positionKey = (region: Region) => region === "glutes_shortened" ? "glutes_stretched" : region;
 const audited = new Set<string>(AUDITED_REGIONS);
 export function reviewRoles(entry: WorkoutExercise, set: SetEntry) {
   const roles = regionsFor(volumeEntry(entry, set));
@@ -43,7 +44,7 @@ export function reviewEvidence(slots: ReviewSlot[], profile: Partial<Biomechanic
     direct: 0, indirect: 0, units: 0, sources: [], dates: [], adjacent: false,
   }]));
   const positions = new Map<Region, ReviewPositions>();
-  const signatures = new Map<string, ReviewLine[]>();
+  const mechanics = new Map<ReviewLine, MechanicalProfile>();
   const lines = new Map<string, ReviewLine>();
   const sessions = [];
   let total = 0, unknown = 0;
@@ -58,19 +59,13 @@ export function reviewEvidence(slots: ReviewSlot[], profile: Partial<Biomechanic
       const item = volumeEntry(entry, rows[0]);
       if (!exercise || item.unreviewed || !Object.hasOwn(EXERCISE_PROFILES_V3, exercise.id)) { unknown += rows.length; continue; }
       const id = exercise.id;
-      const meta = EXERCISE_PROFILES_V3[id];
       const key = JSON.stringify([routine.id, index, id]);
       const day = routine.name;
       const name = entryName(entry);
       const existing = lines.get(key);
       const direct = new Set<Region>();
-      const signature = new Set<string>();
-      let comparable = true;
       for (const set of rows) {
         const weight = Math.round(setExecutionWeight(entry, set) * 100) / 100;
-        const execution = ExecutionIdentity.profile(entry, set);
-        if (weight !== 1 || execution?.rom === "custom" || execution?.startAngle != null || execution?.endAngle != null) comparable = false;
-        const flags: string[] = [];
         for (const role of reviewRoles(entry, set)) {
           const region = role.region;
           const area = areas.get(region)!;
@@ -87,34 +82,44 @@ export function reviewEvidence(slots: ReviewSlot[], profile: Partial<Biomechanic
           addSource(area.sources, { ...source, reason: "Напрямую" });
           const focus = positionKey(region);
           if (!positions.has(focus)) positions.set(focus, { region: focus,
-            label: focus === "glutes_stretched" ? "Ягодицы" : focus === "biceps_stretch" ? "Бицепс" : area.label,
+            label: positionLabel(focus),
             long: 0, short: 0, neutral: 0, unknown: 0, sources: [] });
           const position = positions.get(focus)!;
           const result = reviewLength(entry, set, region);
           position[result.position]++;
           addSource(position.sources, { ...source, ...result });
-          flags.push(`${region}:${result.position}`);
         }
-        // Разные акценты строк, стороны и заданная пользователем геометрия не считаются взаимозаменяемыми.
-        const geometry = Object.entries(execution ?? {}).filter(([k, v]) => k !== "tempo" && !(k === "rom" && v === "full"))
-          .sort(([a], [b]) => a.localeCompare(b));
-        signature.add(JSON.stringify([meta.family, meta.resistanceProfile, flags.sort(), geometry]));
       }
-      if (existing) { existing.dates.push(date); existing.count += rows.length; continue; }
+      const setup = mechanicalProfile(entry, rows);
+      if (existing) {
+        existing.dates.push(date);
+        existing.count += rows.length;
+        const previous = mechanics.get(existing);
+        if (previous && previous.key !== setup?.key) {
+          mechanics.set(existing, { ...previous, mixed: true, duplicateKey: undefined,
+            technique: "Разные настройки по датам", issue: "Условия этой строки в разные дни не совпадают." });
+        }
+        continue;
+      }
       const cue = fitCue(exercise, profile, ExecutionIdentity.profile(entry, rows[0]));
       const line: ReviewLine = { id, name, routineId: routine.id, day, index, dates: [date], count: rows.length,
         cue: cue?.text, direct: [...direct], similar: false };
       lines.set(key, line);
-      if (comparable && signature.size === 1 && direct.size) {
-        const token = [...signature][0];
-        const group = signatures.get(token) ?? [];
-        group.push(line);
-        signatures.set(token, group);
-      }
+      if (setup) mechanics.set(line, setup);
     }
     total += count;
     sessions.push({ day: routine.name, date, originalDate, count, locked });
   }
+  const signatures = new Map<string, ReviewLine[]>();
+  const comparisons = mechanicalPairs([...mechanics].map(([line, profile]) => {
+    const token = profile.duplicateKey;
+    if (token) {
+      const group = signatures.get(token) ?? [];
+      group.push(line);
+      signatures.set(token, group);
+    }
+    return { profile, day: line.day, count: line.count, sessions: new Set(line.dates.map(date => JSON.stringify([line.routineId, date]))) };
+  }));
   const groups: ReviewGroup[] = [];
   for (const rows of signatures.values()) {
     if (rows.length < 2) continue;
@@ -134,5 +139,5 @@ export function reviewEvidence(slots: ReviewSlot[], profile: Partial<Biomechanic
     if (p.long >= 3 && !p.short) p.bias = "long";
     if (p.short >= 3 && !p.long) p.bias = "short";
   }
-  return { sessions, total, unknown, lines: [...lines.values()], areas: [...areas.values()], positions: [...positions.values()], groups };
+  return { sessions, total, unknown, lines: [...lines.values()], areas: [...areas.values()], positions: [...positions.values()], groups, comparisons };
 }

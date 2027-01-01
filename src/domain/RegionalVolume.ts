@@ -18,7 +18,7 @@ export interface WeeklyExerciseVolume {
   readonly name?: string;
 }
 
-export function volumeEntry(entry: WorkoutExercise, set: SetEntry, sets = 1, workingSets = 1): WeeklyExerciseVolume {
+export function volumeEntry(entry: WorkoutExercise, set: SetEntry | undefined, sets = 1, workingSets = 1): WeeklyExerciseVolume {
   const exercise = exerciseForEntry(entry);
   const execution = ExecutionIdentity.profile(entry, set);
   const technique = recordedTechnique(exercise, execution);

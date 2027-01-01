@@ -35,7 +35,10 @@ type Session = {
   loads: Map<number, SetVisit>;
 };
 
-type WindowOptions = Pick<FactsOptions, "from" | "through" | "timeZone" | "now">;
+type WindowOptions = Pick<FactsOptions, "from" | "through" | "timeZone" | "now"> & {
+  /** Ограничить состав серии до группировки, сохранив полную тренировку для перехода к подходу. */
+  includeSet?: (entry: WorkoutExercise, set: SetEntry) => boolean;
+};
 
 /** Одна выборка для сводки и графика. В источниках остаются полные тренировки, включая разминку и другие упражнения. */
 export function exerciseResults(workouts: Workout[], options: WindowOptions = {}, onlyKey?: string) {
@@ -71,6 +74,7 @@ function collect(workouts: Workout[], options: WindowOptions, onlyKey?: string, 
     const spec = exercise?.recording;
     if (!spec || (!anchor && spec.type === "duration") || spec.loadMode === "legacy_unspecified" ||
         !regularSet(set) || SetCompleteness.missing(exercise, set) || !regularSession(workout)) continue;
+    if (options.includeSet && !options.includeSet(entry, set)) continue;
     const key = progressKey(entry, set);
     if (onlyKey !== undefined && key !== onlyKey) continue;
     if (anchor && workout !== anchor && !groups.has(key)) continue;

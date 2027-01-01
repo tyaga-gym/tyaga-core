@@ -1,4 +1,5 @@
 import { ExecutionIdentity } from "../domain/ExecutionIdentity";
+import { normalizeEffortPhase } from "../domain/EffortPhase";
 import { CATALOG_V1 } from "../data/catalog-v1";
 import { CATALOG_V2 } from "../data/catalog-v2";
 import { CATALOG_V3 } from "../data/catalog-v3";
@@ -68,7 +69,8 @@ const BODYWEIGHT_LOAD_MODES = new Set(["bodyweight", "added_bodyweight", "assist
 /**
  * Aligns `WorkoutExercise` metadata (`performedSides`, `bodyMassKg`) and set-level `performedSides` with
  * its recording spec so swaps, legacy drafts, or template changes never fail server validation on
- * missing/stale sides or bodyweight-only metadata. Returns the original reference untouched when clean.
+ * missing/stale sides or bodyweight-only metadata. Drops invalid effort observations on draft restore
+ * and save. Returns the original reference untouched when clean.
  */
 export function normalizeWorkoutEntry(
   entry: WorkoutExercise,
@@ -79,20 +81,22 @@ export function normalizeWorkoutEntry(
   const isUnilateral = laterality === "unilateral";
   const allowsBodyMass = BODYWEIGHT_LOAD_MODES.has(loadMode);
 
-  const hasStaleSetSides = !isUnilateral && entry.sets.some((s) => s.performedSides !== undefined);
+  const needsSetCleanup = entry.sets.some(s =>
+    (!isUnilateral && s.performedSides !== undefined) || ("hardestPhase" in s && normalizeEffortPhase(s) !== s));
   const needsDefaultSides = isUnilateral && !VALID_SIDES.has(String(entry.performedSides));
   const needsStripSides = !isUnilateral && entry.performedSides !== undefined;
   const needsStripMass = !allowsBodyMass && entry.bodyMassKg !== undefined;
-  if (!hasStaleSetSides && !needsDefaultSides && !needsStripSides && !needsStripMass) {
+  if (!needsSetCleanup && !needsDefaultSides && !needsStripSides && !needsStripMass) {
     return entry;
   }
 
   const next: WorkoutExercise = {
     ...entry,
-    ...(hasStaleSetSides
+    ...(needsSetCleanup
       ? {
-          sets: entry.sets.map((s) => {
-            if (s.performedSides === undefined) return s;
+          sets: entry.sets.map((set) => {
+            const s = normalizeEffortPhase(set);
+            if (isUnilateral || s.performedSides === undefined) return s;
             const { performedSides: _p, ...rest } = s;
             return rest;
           }),

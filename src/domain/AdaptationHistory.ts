@@ -29,6 +29,14 @@ function harderMark(series: ExerciseResults, visits: SetVisit[]) {
     s.reps >= old.sets[i].reps && s.rir! >= old.sets[i].rir!)));
 }
 
+// Для вывода о строке плана нужны все рабочие подходы, а не только лучшая часть занятия.
+export function completePlanVisit(v: SetVisit, id: string, count: number) {
+  const entries = v.workout.exercises.filter(e => e.exerciseId === id);
+  if (entries.length !== 1 || entries[0].supersetId || v.sets.length !== count) return false;
+  const work = entries[0].sets.filter(s => !s.warmup);
+  return work.length === count && work.every((s, i) => !s.droppedBy && !s.laidV2?.plan && s.id === v.sets[i].id);
+}
+
 /** Индекс собирается один раз для всех строк программы. День программы и свободные записи
  * не складываем в одну серию; чужое назначение (например, силовой день вместо объёмного) не используем. */
 export function adaptationIndex(journal: Workout[], today: string, timeZone: string, now: Date) {
@@ -85,13 +93,7 @@ export function adaptationIndex(journal: Workout[], today: string, timeZone: str
     if (spec.loadMode === "assisted_bodyweight" && visits.some(v => v.load >= series.entry.bodyMassKg!)) {
       return blocked("Проверь массу тела и отметку помощи. Нельзя оценить рабочую нагрузку.");
     }
-    // В график идёт верхняя отметка. Для решения по всему движению нужны ВСЕ строки на этой отметке.
-    const complete = (v: SetVisit) => {
-      const entries = v.workout.exercises.filter(e => e.exerciseId === entry.exerciseId);
-      if (entries.length !== 1 || entries[0].supersetId || v.sets.length !== rows.length) return false;
-      const work = entries[0].sets.filter(s => !s.warmup);
-      return work.length === rows.length && work.every((s, i) => !s.droppedBy && !s.laidV2?.plan && s.id === v.sets[i].id);
-    };
+    const complete = (v: SetVisit) => completePlanVisit(v, entry.exerciseId, rows.length);
     if (!visits.every(complete)) return blocked("Не совпали число подходов, условия или рабочий вес внутри серии. Не сравниваем часть занятия с целым.");
     if (visits.some(v => v.sets.some(s => s.rir == null))) return blocked("Укажи запас повторов (RIR) каждого подхода. Неизвестный запас не равен нулю.");
     const result = (kind: AdaptationTrend): AdaptationHistory => ({ series, visits, free, trend: kind });

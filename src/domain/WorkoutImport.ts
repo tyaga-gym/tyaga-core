@@ -8,6 +8,7 @@ import type { NutritionState } from "./AdaptiveNutritionEngine";
 import type { UserPreferencesPayload } from "./UserPreferences";
 import type { Exercise, Routine, Settings, Workout, MachineInstance, ExecutionProfile } from "../lib/types";
 import { ImportChunks } from "./ImportChunks";
+import { normalizeEffortPhase } from "./EffortPhase";
 import { decodeBackup, draftForBackup, openArchive } from "./JournalArchive";
 import type { Draft } from "../lib/draft";
 import { normalizeSearch } from "../lib/search";
@@ -21,6 +22,7 @@ export type ImportOptions = {
 };
 export type ImportedSet = {
   id?: string;
+  hardestPhase?: import("../lib/types").EffortPhase;
   weight: number;
   reps: number;
   rir: number | null;
@@ -498,7 +500,7 @@ export class WorkoutImport {
         exerciseId: e.exerciseId,
         definition: e.externalDefinition,
         type: e.externalDefinition?.recording.type ?? "reps",
-        sets: e.sets.map(s => ({ ...s })),
+        sets: e.sets.map(normalizeEffortPhase),
         catalogRevision: e.catalogRevision ?? 1,
         muscleModelRevision: e.muscleModelRevision,
         equipmentNote: e.equipmentNote,

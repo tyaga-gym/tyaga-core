@@ -1,4 +1,5 @@
 import type { SetEntry } from "../lib/types";
+import { canMarkPhase, normalizeEffortPhase, withoutEffortPhase } from "./EffortPhase";
 
 export type PropagatedField = "weight" | "reps" | "rir" | "assistanceKg" | "durationSeconds";
 const FIELDS: PropagatedField[] = ["weight", "reps", "rir", "assistanceKg", "durationSeconds"];
@@ -21,6 +22,12 @@ export type SetFollowers = { setId: string; byField: Partial<Record<PropagatedFi
  * типа (дропсет, мио-повторы) не затрагиваются.
  */
 export class SetPropagation {
+  /** Check both sides of the edit: rechecking a stale row cannot revive a previous observation. */
+  static edited(previous: SetEntry | undefined, next: SetEntry): SetEntry {
+    if (!("hardestPhase" in next)) return next;
+    return previous && previous.id === next.id && canMarkPhase(previous)
+      ? normalizeEffortPhase(next) : withoutEffortPhase(next);
+  }
   /** Определяет последователей правки строки `index` по её текущим значениям. */
   static followers(sets: SetEntry[], index: number): SetFollowers | null {
     const source = sets[index];
@@ -44,7 +51,7 @@ export class SetPropagation {
     if (!source) return sets;
     const snapshot = followers && followers.setId === source.id ? followers : this.followers(sets, index);
     return sets.map((set, i) => {
-      if (i === index) return { ...set, ...patch };
+      if (i === index) return this.edited(set, { ...set, ...patch });
       if (i < index || set.done || set.droppedBy || set.laidV2?.startedAt || !snapshot) return set;
       const follow: Partial<SetEntry> = {};
       for (const field of FIELDS)

@@ -1,6 +1,6 @@
 import { exerciseForEntry } from "../lib/catalog";
 import type { SetEntry, WorkoutExercise } from "../lib/types";
-import { EXERCISE_PROFILES_V3, type HypertrophyRegionId } from "./BiomechanicsCatalogV3";
+import { EXERCISE_PROFILES_V3, REGION_META, type HypertrophyRegionId } from "./BiomechanicsCatalogV3";
 import { ExecutionIdentity } from "./ExecutionIdentity";
 import { ExecutionProfile } from "./ExecutionProfile";
 import { editorialTechnique, limitedDepth, lowerKind } from "./LowerBodyTechnique";
@@ -9,16 +9,22 @@ import { hasCatalogGeometry, recordedTechnique } from "./SetTechnique";
 type Length = { position: "long" | "short" | "neutral" | "unknown"; reason: string };
 const unknown = (reason: string): Length => ({ position: "unknown", reason });
 
+// Две метки одной ягодичной мышцы — не две независимые цели. Название области не определяет позу.
+export const positionKey = <R extends HypertrophyRegionId>(region: R) =>
+  region === "glutes_shortened" ? "glutes_stretched" as const : region;
+export const positionLabel = (region: HypertrophyRegionId) => positionKey(region) === "glutes_stretched"
+  ? "Ягодицы" : region === "biceps_stretch" ? "Бицепс" : REGION_META[region].label;
+
 /** Для прямого региона из regionalVolume. Сравниваем позы, не усилие, пик момента или эффект подхода.
  * Без отметки амплитуды используем обычное исполнение варианта, а не утверждаем, что оно выполнено. */
-export function reviewLength(entry: WorkoutExercise, set: SetEntry, region: HypertrophyRegionId): Length {
+export function reviewLength(entry: WorkoutExercise, set: SetEntry | undefined, region: HypertrophyRegionId): Length {
   const id = entry.exerciseId;
   if (entry.externalDefinition || (entry.catalogRevision !== 2 && entry.catalogRevision !== 3) ||
       !Object.hasOwn(EXERCISE_PROFILES_V3, id)) {
     return unknown("Для этого варианта нет проверенного описания движения.");
   }
   const exercise = exerciseForEntry(entry);
-  if (!editorialTechnique(exercise) || set.durationSeconds != null) {
+  if (!editorialTechnique(exercise) || set?.durationSeconds != null) {
     return unknown("Для этого подхода нет проверенной оценки положения мышцы.");
   }
   const profile = ExecutionIdentity.profile(entry, set);
@@ -41,9 +47,9 @@ export function reviewLength(entry: WorkoutExercise, set: SetEntry, region: Hype
 
   const technique = recordedTechnique(exercise, profile);
   // Явная отметка участка важнее типовой позы. Низ неглубокого приседа — особый случай.
-  if (rom === "shortened_partial") return { position: "short", reason: "В плане отмечена частичная амплитуда в сокращённом положении." };
+  if (rom === "shortened_partial") return { position: "short", reason: "Отмечена частичная амплитуда в сокращённом положении." };
   if (limitedDepth(technique)) return unknown("Глубина ограничена: низ повтора не подтверждает растянутое положение.");
-  if (rom === "lengthened_partial") return { position: "long", reason: "В плане отмечена частичная амплитуда в растянутом положении." };
+  if (rom === "lengthened_partial") return { position: "long", reason: "Отмечена частичная амплитуда в растянутом положении." };
   if (!hasCatalogGeometry(exercise, profile)) {
     return unknown("Для этих углов или траектории нельзя переносить оценку обычного варианта.");
   }

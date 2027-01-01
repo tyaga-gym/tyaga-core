@@ -146,7 +146,10 @@ export type V2SetLog = {
   rest?: V2Rest;
 };
 
+export type EffortPhase = "start" | "early" | "middle" | "finish" | "even";
 export type SetEntry = {
+  /** Где труднее всего на рабочей фазе повтора, со слов спортсмена. Не оценка мышцы или техники. */
+  hardestPhase?: EffortPhase;
   id: string;
   weight: number;
   reps: number;
