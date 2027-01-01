@@ -52,6 +52,20 @@ export interface DailyNutritionLog {
   readonly partialLog?: boolean;
   /** Explicitly marked as a finished day of tracking (allows legitimate <800 kcal days down to 400). */
   readonly dayClosed?: boolean;
+  /** Optional 5-state completion status from granular diary (Migration 0021). */
+  readonly dayStatus?: "open" | "closed_explicit" | "closed_auto" | "incomplete_explicit" | "incomplete_auto";
+  /** Optional 1-factor intra-day random error variance: sum_i (1 - rho_i) * sigma_i^2. */
+  readonly varRandDay?: number;
+  /** Optional 1-factor intra-day correlated error SD: sum_i sqrt(rho_i) * sigma_i. */
+  readonly sdCorrDay?: number;
+  /** Optional total intra-day sigma = sqrt(varRandDay + sdCorrDay^2). */
+  readonly sigmaKcalDay?: number;
+  /** Share of daily kcal from photo_plate + llm_fallback_est [0, 1]. */
+  readonly photoKcalShare?: number;
+  /** Share of daily kcal from verified_barcode + weighed_db + label_ocr [0, 1]. */
+  readonly weighedKcalShare?: number;
+  /** True when legacy_manual_total and granular items coexist unresolved. */
+  readonly hasMergeAmbiguity?: boolean;
 }
 
 export interface NutritionCheckinRecord {
@@ -291,6 +305,66 @@ export const SESSION_EEE_KCAL_PER_KG: Readonly<Record<DupDayType, number>> = {
   deload: 2.2,
   rest: 0.0,
 };
+
+// --- LEVEL-2 KALMAN ADAPTIVE OBSERVATION NOISE CONSTANTS (spec §5.2) ---
+export const KALMAN_WEIGHT_NOISE_FLOOR_KCAL = 150;
+export const KALMAN_LEGACY_SIGMA_MEAS_KCAL = 210;
+export const KALMAN_INTER_DAY_RHO = 0.55;
+export const KALMAN_K_MIN_DEFAULT = 0.06;
+export const KALMAN_K_MIN_PHOTO_FLOOR = 0.02;
+
+/**
+ * Computes effective squared measurement noise sigma_base_eff^2 for a window of valid days:
+ *   Var(EI_bar) = (1 / N^2) * sum_d (V_rand_d + (1 - rho_inter) * S_corr_d^2)
+ *               + rho_inter * ((1 / N) * sum_d S_corr_d)^2
+ *   sigma_base_eff^2 = sigma_W^2 + Var(EI_bar)
+ * Falls back to legacy 210^2 when no day in the window carries correlated error fields.
+ */
+export function computeWindowEffectiveSigmaSq(
+  windowEntries: ReadonlyArray<{ varRandDay?: number; sdCorrDay?: number }>,
+): number {
+  const n = windowEntries.length;
+  if (n === 0) return KALMAN_LEGACY_SIGMA_MEAS_KCAL ** 2;
+  const hasCorrelatedData = windowEntries.some(
+    (e) =>
+      (e.varRandDay !== undefined && Number.isFinite(e.varRandDay) && e.varRandDay > 0) ||
+      (e.sdCorrDay !== undefined && Number.isFinite(e.sdCorrDay) && e.sdCorrDay > 0),
+  );
+  if (!hasCorrelatedData) return KALMAN_LEGACY_SIGMA_MEAS_KCAL ** 2;
+
+  let sumRandPlusUncorr = 0;
+  let sumCorr = 0;
+  for (const e of windowEntries) {
+    const vRand =
+      e.varRandDay !== undefined && Number.isFinite(e.varRandDay) && e.varRandDay >= 0
+        ? e.varRandDay
+        : 0;
+    const sCorr =
+      e.sdCorrDay !== undefined && Number.isFinite(e.sdCorrDay) && e.sdCorrDay >= 0
+        ? e.sdCorrDay
+        : 0;
+    sumRandPlusUncorr += vRand + (1 - KALMAN_INTER_DAY_RHO) * sCorr * sCorr;
+    sumCorr += sCorr;
+  }
+  const meanCorr = sumCorr / n;
+  const varEiBar =
+    sumRandPlusUncorr / (n * n) + KALMAN_INTER_DAY_RHO * meanCorr * meanCorr;
+  return KALMAN_WEIGHT_NOISE_FLOOR_KCAL ** 2 + varEiBar;
+}
+
+/**
+ * Adaptive lower bound on Kalman gain K (spec §5.2):
+ *   K_min_t = clamp(0.06 * 210^2 / max(210^2, sigma_base_eff^2), 0.02, 0.06)
+ * Keeps full tracking speed on weighed/legacy logs while cutting photo-shock TDEE drift >2x.
+ */
+export function computeAdaptiveKalmanKMin(sigmaBaseEffSq: number): number {
+  const legacySq = KALMAN_LEGACY_SIGMA_MEAS_KCAL ** 2;
+  const denom = Math.max(legacySq, Number.isFinite(sigmaBaseEffSq) ? sigmaBaseEffSq : legacySq);
+  return Math.max(
+    KALMAN_K_MIN_PHOTO_FLOOR,
+    Math.min(KALMAN_K_MIN_DEFAULT, KALMAN_K_MIN_DEFAULT * (legacySq / denom)),
+  );
+}
 
 // --- DETERMINISTIC DATE & ROUNDING HELPERS (UTC-SAFE, NO DST DRIFT) ---
 
@@ -630,6 +704,8 @@ export class AdaptiveTdeeEstimator {
       kcal: number;
       isValid: boolean;
       dayClass: "rest" | "training";
+      varRandDay?: number;
+      sdCorrDay?: number;
     }
     const nutByDate = new Map<string, IndexedLog>();
 
@@ -637,12 +713,19 @@ export class AdaptiveTdeeEstimator {
       if (!isCalendarDate(log.date)) continue;
       const ld = parseIsoDayNumber(log.date);
       if (ld > endDay) continue;
-      const minKcal = log.dayClosed ? 400 : 800;
-      const isValid = log.caloriesKcal >= minKcal && !log.partialLog;
+      const statusExcluded =
+        log.dayStatus === "incomplete_explicit" ||
+        log.dayStatus === "incomplete_auto" ||
+        log.dayStatus === "open";
+      const explicitClosed = log.dayClosed === true || log.dayStatus === "closed_explicit";
+      const minKcal = explicitClosed ? 400 : 800;
+      const isValid = log.caloriesKcal >= minKcal && !log.partialLog && !statusExcluded;
       nutByDate.set(log.date, {
         kcal: log.caloriesKcal,
         isValid,
         dayClass: log.dayType === "rest" ? "rest" : "training",
+        varRandDay: log.varRandDay,
+        sdCorrDay: log.sdCorrDay,
       });
     }
 
@@ -699,7 +782,6 @@ export class AdaptiveTdeeEstimator {
     let tdee = prior.priorTdeeKcal;
     let P = 280 ** 2;
     const Q = 26 ** 2;
-    const SIGMA_MEAS = 210;
     const OVERLAP_NOISE_FACTOR = 2.5;
     const MAX_DAILY_DRIFT = 25;
     const W = 14;
@@ -724,6 +806,7 @@ export class AdaptiveTdeeEstimator {
       let cntTrain = 0;
       let sumRest = 0;
       let cntRest = 0;
+      const validWindowLogs: Array<{ varRandDay?: number; sdCorrDay?: number }> = [];
 
       for (let j = i - W + 1; j <= i; j++) {
         const ds = calDays[j];
@@ -731,6 +814,7 @@ export class AdaptiveTdeeEstimator {
         const entry = nutByDate.get(ds);
         if (entry && entry.isValid) {
           valid14Count++;
+          validWindowLogs.push({ varRandDay: entry.varRandDay, sdCorrDay: entry.sdCorrDay });
           if (j >= i - 6) valid7Count++;
           sumAll += entry.kcal;
           if (entry.dayClass === "rest") {
@@ -790,10 +874,12 @@ export class AdaptiveTdeeEstimator {
       const inCreatineWindow = trendByDate.get(calDays[i])?.inCreatineWindow === true;
       const inEdemaWindow = options?.edemaMaskDates?.has(calDays[i]) === true;
       const waterMaskMultiplier = (inCreatineWindow ? 4.0 : 1.0) * (inEdemaWindow ? 2.5 : 1.0);
+      const sigmaBaseEffSq = computeWindowEffectiveSigmaSq(validWindowLogs);
+      const kMin = computeAdaptiveKalmanKMin(sigmaBaseEffSq);
       const R =
-        (OVERLAP_NOISE_FACTOR * missingPenalty * waterMaskMultiplier * SIGMA_MEAS ** 2) /
+        (OVERLAP_NOISE_FACTOR * missingPenalty * waterMaskMultiplier * sigmaBaseEffSq) /
         Math.max(0.35, adherence14 * weighinFactor);
-      const K = clamp(pPred / (pPred + R), 0.06, 0.30);
+      const K = clamp(pPred / (pPred + R), kMin, 0.30);
 
       const innov = tdeeObs - tdee;
       const maxDrift = updatesCount < 14 ? 45 : MAX_DAILY_DRIFT;
